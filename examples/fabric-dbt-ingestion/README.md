@@ -2,6 +2,12 @@
 
 Working notes for the first workbench example.
 
+> **Experiment 0, superseded (2026-12-02).** This loads straight into a warehouse table from a
+> local script. It proved batch identity and replay, but it isn't a standard medallion layout and it
+> runs outside the platform's orchestration and monitoring. The next iteration lands raw files and
+> bronze Delta tables in a lakehouse, using a reusable ingestion library, run and monitored as Fabric
+> pipelines. This folder is kept as the baseline for comparison.
+
 ## What I was trying to do
 
 Load a landed Parquet file into a Fabric Warehouse raw table so it stands on its own
