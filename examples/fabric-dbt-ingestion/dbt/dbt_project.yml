@@ -1,0 +1,15 @@
+name: workbench_fabric
+version: "1.0.0"
+config-version: 2
+
+# dbt Cloud ignores this; it supplies the connection from the environment.
+profile: workbench_fabric
+
+model-paths: ["models"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  workbench_fabric:
+    staging:
+      +materialized: view
