@@ -29,9 +29,11 @@ import argparse
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
+import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +45,25 @@ IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SQL_TYPE = re.compile(r"^[A-Za-z0-9]+(\(\s*\d+\s*(,\s*\d+\s*)?\))?$")
 FILE_TYPES = {"parquet": "PARQUET"}  # extend when a feed needs another format
 LOG_TABLE = "[dbo].[ingest_batch_log]"
+
+log = logging.getLogger("load_feed")
+
+
+class LoggedCursor:
+    """Cursor wrapper that logs each statement sent to Fabric (at DEBUG) with its duration."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, statement: str, *params):
+        log.debug("SQL> %s%s", " ".join(statement.split()),
+                  f"   params={list(params)}" if params else "")
+        started = time.perf_counter()
+        self._cursor.execute(statement, *params)
+        log.debug("     done in %.2fs", time.perf_counter() - started)
+
+    def fetchone(self):
+        return self._cursor.fetchone()
 
 
 def quote_identifier(name: str) -> str:
@@ -157,21 +178,27 @@ def run(feed_path: Path) -> dict:
     load = quote_table(f"{schema}.{table}__load")
     column_list = ", ".join(quote_identifier(c) for c in columns)
 
+    log.info("1/6 feed %r: %s -> %s", name, uri, target["table"])
     fingerprint = source_fingerprint(uri)
     batch_id = hashlib.sha256(f"{name}|{uri}|{fingerprint}".encode()).hexdigest()[:16]
+    log.info("2/6 source fingerprint %s (HTTP HEAD, file not downloaded) -> batch_id %s",
+             fingerprint, batch_id)
     now = lambda: datetime.now(timezone.utc).replace(tzinfo=None)  # noqa: E731
     result = {"feed": name, "batch_id": batch_id, "source_uri": uri,
               "source_fingerprint": fingerprint, "target_table": target["table"]}
 
     with connect() as conn:
-        cur = conn.cursor()
+        cur = LoggedCursor(conn.cursor())
+        log.info("3/6 connected to warehouse; ensuring log, raw and load tables exist")
         ensure_tables(cur, raw, load, columns)
 
         cur.execute(f"SELECT status FROM {LOG_TABLE} WHERE batch_id = ?", batch_id)
         row = cur.fetchone()
         status = row[0] if row else None
+        log.info("4/6 batch log status for %s: %s", batch_id, status or "not seen before")
 
         if status == "succeeded":
+            log.info("    already loaded -> skipping, no rows written")
             result["outcome"] = "skipped: batch already loaded"
             result.update(evidence(cur, raw, target["key"], batch_id))
             return result
@@ -188,6 +215,7 @@ def run(feed_path: Path) -> dict:
             result["outcome"] = f"recovered: previous attempt ended as {status!r}"
 
         # Fabric reads the file directly into the transient load table.
+        log.info("5/6 %s; Fabric reading the file with COPY INTO", result["outcome"])
         cur.execute(f"TRUNCATE TABLE {load}")
         cur.execute(
             f"COPY INTO {load} FROM {sql_literal(uri)} "
@@ -196,6 +224,8 @@ def run(feed_path: Path) -> dict:
         file_rows = cur.fetchone()[0]
 
         # Replace this batch's rows and mark it succeeded in one transaction.
+        log.info("6/6 file had %s rows; replacing batch rows and marking succeeded in one "
+                 "transaction", file_rows)
         cur.execute("BEGIN TRANSACTION")
         try:
             cur.execute(f"DELETE FROM {raw} WHERE [_batch_id] = ?", batch_id)
@@ -221,7 +251,13 @@ def run(feed_path: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("feed", type=Path, help="path to a feed YAML file")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="also log every SQL statement sent to Fabric, with timings")
     args = parser.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(message)s", datefmt="%H:%M:%S", stream=sys.stderr)
+    for noisy in ("azure", "urllib3"):  # credential-chain probing, not our process
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     print(json.dumps(run(args.feed), indent=2, default=str))
     return 0
 
