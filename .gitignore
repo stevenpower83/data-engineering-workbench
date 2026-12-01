@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# dbt (target/ is already ignored above)
+dbt_packages/
+logs/

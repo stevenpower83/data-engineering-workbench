@@ -1,0 +1,17 @@
+# One feed = one landed file loaded into one raw table.
+# Every field below is read by ingest/load_feed.py. Add a field only when code reads it.
+name: orders
+
+source:
+  # Public Jaffle Shop sample, standing in for an upstream landing area.
+  uri: https://dbtlabsynapsedatalake.blob.core.windows.net/dbt-quickstart-public/jaffle_shop_orders.parquet
+  format: parquet
+
+target:
+  table: dbo.lab_orders_raw
+  key: ID               # used only for post-load evidence (distinct and null counts)
+  columns:              # file columns, in file order, with warehouse types
+    ID: int
+    USER_ID: int
+    ORDER_DATE: date
+    STATUS: varchar(8000)
