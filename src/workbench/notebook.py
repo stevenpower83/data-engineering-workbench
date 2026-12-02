@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 import workbench
-from workbench.config import FeedConfig, load_feed
+from workbench.config import FeedConfig, PlatformConfig, load_feed, load_platform
 from workbench.landing import LandingZone
 
 LAKEHOUSE_MOUNT = Path("/lakehouse/default")  # default lakehouse mount inside a Fabric notebook
@@ -25,3 +25,11 @@ def setup(feed: str, pipeline_run_id: str, lakehouse_root: Path = LAKEHOUSE_MOUN
         "workbench %s | feed %s | run %s", workbench.__version__, config.name, pipeline_run_id
     )
     return config, LandingZone(local_root=lakehouse_root)
+
+
+PLATFORM_CONFIG = "Files/config/platform.yml"  # `deploy` renders this from environments/<env>.yml
+
+
+def platform(lakehouse_root: Path = LAKEHOUSE_MOUNT) -> PlatformConfig:
+    """This environment's runtime settings (dbt job, secret location)."""
+    return load_platform(Path(lakehouse_root, *PLATFORM_CONFIG.split("/")))

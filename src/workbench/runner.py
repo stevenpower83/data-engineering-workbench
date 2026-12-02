@@ -15,9 +15,10 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from workbench import control
+from workbench import control, fabric
 from workbench.audit import BATCH_ID, add_audit_columns
-from workbench.config import FeedConfig, SourceConfig
+from workbench.config import FeedConfig, PlatformConfig, SourceConfig
+from workbench.dbt_cloud import DbtCloudClient
 from workbench.extract import EXTRACTORS, HttpFileExtractor
 from workbench.identity import batch_id as make_batch_id
 from workbench.landing import MANIFEST_NAME, LandingZone, Manifest
@@ -138,6 +139,40 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
         **asdict(outcome),
         **evidence,
     }
+
+
+def transform_with_dbt(
+    platform: PlatformConfig,
+    *,
+    fabric_token: str,
+    dbt_token: str,
+    workspace_id: str,
+    lakehouse_id: str,
+    feed: str,
+    batch_id: str,
+    pipeline_run_id: str,
+) -> dict:
+    """Hand over to dbt: refresh the lakehouse SQL endpoint, then run the environment's dbt job.
+
+    Raises when the dbt run fails, so the pipeline activity fails and the Monitor hub shows it.
+    """
+    if platform.dbt is None:
+        log.info("no dbt job configured for environment %s; skipping", platform.environment)
+        return {"outcome": "skipped", "reason": "no dbt job configured"}
+
+    endpoint = fabric.sql_endpoint_id(fabric_token, workspace_id, lakehouse_id)
+    refresh = fabric.refresh_sql_endpoint(fabric_token, workspace_id, endpoint)
+    log.info("lakehouse SQL endpoint refreshed: %s", refresh.get("status"))
+
+    client = DbtCloudClient(platform.dbt.host, platform.dbt.account_id, dbt_token)
+    result = client.run_job(
+        platform.dbt.job_id, cause=f"Fabric pl_ingest_feed: feed {feed}, batch {batch_id}, run {pipeline_run_id}"
+    )
+    evidence = {"outcome": "transformed" if result.succeeded else "failed", **asdict(result)}
+    if not result.succeeded:
+        failed = [s["name"] for s in result.steps if s["status"] not in ("Success", "Skipped")]
+        raise RuntimeError(f"dbt run {result.run_id} {result.status} at {failed}: {result.url}")
+    return evidence
 
 
 def bronze_evidence(spark, feed: FeedConfig, batch_id: str) -> dict:

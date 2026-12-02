@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from workbench.config import ConfigError, load_yaml
 
 REPO = Path(__file__).resolve().parents[1]
@@ -39,6 +41,7 @@ SPARK_SIZES: dict[str, dict] = {
     },
 }
 SPARK_RUNTIME = "2.0"
+DBT_KEYS = ("host", "account_id", "job_id", "key_vault_uri", "token_secret")
 
 
 @dataclass(frozen=True)
@@ -48,10 +51,15 @@ class Environment:
     capacity: str | None
     spark_size: str
     feeds: tuple[str, ...]
+    dbt: dict | None = None  # optional dbt step: host, account_id, job_id, key_vault_uri, token_secret
 
     @property
     def parameter_key(self) -> str:
         return self.name.upper()
+
+    def platform_yaml(self) -> str:
+        """Runtime settings uploaded to lh_bronze Files/config/platform.yml (no secrets)."""
+        return yaml.safe_dump({"environment": self.name, "dbt": self.dbt}, sort_keys=False)
 
 
 def read_dotenv(path: Path = REPO / ".env") -> dict[str, str]:
@@ -83,12 +91,19 @@ def parse_environment(name: str, text: str, env: dict[str, str]) -> Environment:
     missing = [f for f in feeds if not (FEEDS / f"{f}.yml").exists()]
     if not feeds or missing:
         raise ConfigError(f"{name}: feeds must list files in feeds/; missing: {missing or 'none listed'}")
+    dbt = raw.get("dbt") or None
+    if dbt is not None:
+        absent = [k for k in DBT_KEYS if not dbt.get(k)]
+        if absent:
+            raise ConfigError(f"{name}: dbt section is missing {absent}")
+        dbt = {k: str(dbt[k]) for k in DBT_KEYS}
     return Environment(
         name=name,
         workspace=str(workspace),
         capacity=raw.get("capacity") or None,
         spark_size=spark_size,
         feeds=feeds,
+        dbt=dbt,
     )
 
 

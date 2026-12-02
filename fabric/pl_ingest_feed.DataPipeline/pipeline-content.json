@@ -1,6 +1,6 @@
 {
     "properties": {
-        "description": "Ingest one feed into bronze: land the source batch, then load it to Delta. Driven by feed metadata in lh_bronze Files/config/feeds/<feed>.yml.",
+        "description": "Ingest one feed: land the source batch, load it to bronze Delta, then run dbt. Driven by feed metadata in lh_bronze Files/config/feeds/<feed>.yml.",
         "concurrency": 1,
         "parameters": {
             "feed": {
@@ -74,6 +74,54 @@
                             },
                             "typeProperties": {
                                 "notebookId": "5224309b-5659-49cd-81a6-188e79673f57",
+                                "workspaceId": "00000000-0000-0000-0000-000000000000",
+                                "sessionTag": "workbench_ingest",
+                                "parameters": {
+                                    "feed": {
+                                        "value": {
+                                            "value": "@pipeline().parameters.feed",
+                                            "type": "Expression"
+                                        },
+                                        "type": "string"
+                                    },
+                                    "batch_id": {
+                                        "value": {
+                                            "value": "@json(activity('Land batch').output.result.exitValue).batch_id",
+                                            "type": "Expression"
+                                        },
+                                        "type": "string"
+                                    },
+                                    "pipeline_run_id": {
+                                        "value": {
+                                            "value": "@pipeline().RunId",
+                                            "type": "Expression"
+                                        },
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "name": "Transform (dbt)",
+                            "type": "TridentNotebook",
+                            "dependsOn": [
+                                {
+                                    "activity": "Load bronze",
+                                    "dependencyConditions": [
+                                        "Succeeded"
+                                    ]
+                                }
+                            ],
+                            "description": "Refresh the SQL endpoint, then run the dbt job (build and test).",
+                            "policy": {
+                                "timeout": "0.01:30:00",
+                                "retry": 0,
+                                "retryIntervalInSeconds": 60,
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "typeProperties": {
+                                "notebookId": "7a055a45-e310-45a1-8490-3a947363f192",
                                 "workspaceId": "00000000-0000-0000-0000-000000000000",
                                 "sessionTag": "workbench_ingest",
                                 "parameters": {
