@@ -62,3 +62,50 @@ def test_drill_fixtures_match_the_source_types():
     for path in sorted(Path(__file__).parents[1].glob("fixtures/drill/*.parquet")):
         actual = [(c.name, c.physical_type) for c in pq.ParquetFile(path).schema]
         assert actual == expected, f"{path.name}: {actual}"
+
+
+SCHEDULED = (
+    ENV
+    + """
+schedule:
+  daily_at: ["06:00", "18:30"]
+  time_zone: AUS Eastern Standard Time
+  feeds: [jaffle_orders]
+"""
+)
+
+
+def test_schedule_is_parsed_and_rendered_as_a_daily_fabric_schedule():
+    from datetime import datetime, timezone
+
+    from deploy.commands import schedule_body
+
+    env = parse_environment("lab", SCHEDULED, {"WS": "w"})
+    assert env.schedule is not None and env.schedule.enabled and env.schedule.feeds == ("jaffle_orders",)
+    body = schedule_body(env, now=datetime(2026, 12, 3, tzinfo=timezone.utc))
+    assert body["enabled"] is True
+    assert body["configuration"] == {
+        "type": "Daily",
+        "times": ["06:00", "18:30"],
+        "localTimeZoneId": "AUS Eastern Standard Time",
+        "startDateTime": "2026-12-03T00:00:00",
+        "endDateTime": "2027-12-03T00:00:00",
+    }
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (('["06:00", "18:30"]', '["6am"]'), "HH:MM"),
+        (("feeds: [jaffle_orders]\n", "feeds: [jaffle_customers]\n"), "unknown"),
+    ],
+)
+def test_schedule_rejects_bad_times_and_feeds_not_deployed(change, message):
+    # replace only inside the schedule block, so the environment's own feed list stays valid
+    head, schedule = SCHEDULED.split("schedule:")
+    with pytest.raises(ConfigError, match=message):
+        parse_environment("lab", head + "schedule:" + schedule.replace(*change), {"WS": "w"})
+
+
+def test_no_schedule_section_means_no_schedule():
+    assert parse_environment("lab", ENV, {"WS": "w"}).schedule is None

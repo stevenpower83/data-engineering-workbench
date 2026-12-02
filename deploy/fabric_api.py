@@ -140,6 +140,19 @@ class FabricClient:
                 raise FabricError(f"pipeline run still {job.get('status')} after {timeout_s}s")
             time.sleep(poll_s)
 
+    def schedules(self, workspace_id: str, item_id: str, job_type: str = "Pipeline") -> list[dict]:
+        return self.list_all(f"/workspaces/{workspace_id}/items/{item_id}/jobs/{job_type}/schedules")
+
+    def put_schedule(self, workspace_id: str, item_id: str, body: dict, job_type: str = "Pipeline") -> str:
+        """Create the item's schedule, or update the first existing one (so redeploys don't add more)."""
+        base = f"/workspaces/{workspace_id}/items/{item_id}/jobs/{job_type}/schedules"
+        existing = self.schedules(workspace_id, item_id, job_type)
+        if existing:
+            self.request("PATCH", f"{base}/{existing[0]['id']}", body)
+            return "updated"
+        self.request("POST", base, body)
+        return "created"
+
     def job_runs(self, workspace_id: str, item_id: str) -> list[dict]:
         """Job instances for an item, newest first."""
         runs = self.list_all(f"/workspaces/{workspace_id}/items/{item_id}/jobs/instances")

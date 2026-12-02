@@ -158,7 +158,7 @@ def check_generated(root: Path = FABRIC) -> list[str]:
     spec.loader.exec_module(module)
     expected = {
         **{f"{name}.Notebook/notebook-content.ipynb": content for name, content in module.NOTEBOOKS.items()},
-        "pl_ingest_feed.DataPipeline/pipeline-content.json": module.PIPELINE,
+        **{f"{name}.DataPipeline/pipeline-content.json": content for name, content in module.PIPELINES.items()},
     }
     return [
         f"fabric/{rel}: out of date; run `uv run python fabric/generate.py`"

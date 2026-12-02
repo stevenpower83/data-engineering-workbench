@@ -1,0 +1,49 @@
+{
+    "properties": {
+        "description": "Run every scheduled feed through pl_ingest_feed, one at a time. Triggered by the schedule; the feed list is rendered per environment at deploy time.",
+        "concurrency": 1,
+        "parameters": {
+            "feeds": {
+                "type": "array",
+                "defaultValue": []
+            }
+        },
+        "activities": [
+            {
+                "name": "Each feed",
+                "type": "ForEach",
+                "dependsOn": [],
+                "typeProperties": {
+                    "isSequential": true,
+                    "items": {
+                        "value": "@pipeline().parameters.feeds",
+                        "type": "Expression"
+                    },
+                    "activities": [
+                        {
+                            "name": "Ingest feed",
+                            "type": "ExecutePipeline",
+                            "dependsOn": [],
+                            "policy": {
+                                "secureInput": false
+                            },
+                            "typeProperties": {
+                                "pipeline": {
+                                    "referenceName": "33018a4d-48e6-41a6-8b5f-4e988e21a9ff",
+                                    "type": "PipelineReference"
+                                },
+                                "waitOnCompletion": true,
+                                "parameters": {
+                                    "feed": {
+                                        "value": "@item()",
+                                        "type": "Expression"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+}

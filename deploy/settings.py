@@ -44,6 +44,19 @@ SPARK_RUNTIME = "2.0"
 DBT_KEYS = ("host", "account_id", "job_id", "key_vault_uri", "token_secret")
 
 
+_TIME = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """When pl_run_feeds runs, and which feeds it runs (in order)."""
+
+    enabled: bool
+    times: tuple[str, ...]  # HH:MM, daily, in time_zone
+    time_zone: str  # Windows time zone id, e.g. "AUS Eastern Standard Time"
+    feeds: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class Environment:
     name: str
@@ -52,6 +65,7 @@ class Environment:
     spark_size: str
     feeds: tuple[str, ...]
     dbt: dict | None = None  # optional dbt step: host, account_id, job_id, key_vault_uri, token_secret
+    schedule: Schedule | None = None  # optional daily run of pl_run_feeds
 
     @property
     def parameter_key(self) -> str:
@@ -99,6 +113,7 @@ def parse_environment(name: str, text: str, env: dict[str, str]) -> Environment:
         if absent:
             raise ConfigError(f"{name}: dbt section is missing {absent}")
         dbt = {k: str(dbt[k]) for k in DBT_KEYS}
+    schedule = _parse_schedule(name, raw.get("schedule"), feeds)
     return Environment(
         name=name,
         workspace=str(workspace),
@@ -106,6 +121,27 @@ def parse_environment(name: str, text: str, env: dict[str, str]) -> Environment:
         spark_size=spark_size,
         feeds=feeds,
         dbt=dbt,
+        schedule=schedule,
+    )
+
+
+def _parse_schedule(name: str, raw: dict | None, feeds: tuple[str, ...]) -> Schedule | None:
+    if not raw:
+        return None
+    times = raw.get("daily_at") or []
+    times = (times,) if isinstance(times, str) else tuple(str(t) for t in times)
+    bad = [t for t in times if not _TIME.fullmatch(t)]
+    if not times or bad:
+        raise ConfigError(f"{name}: schedule.daily_at needs HH:MM times, got {bad or 'none'}")
+    scheduled = tuple(raw.get("feeds") or ())
+    unknown = [f for f in scheduled if f not in feeds]
+    if not scheduled or unknown:
+        raise ConfigError(f"{name}: schedule.feeds must list feeds deployed here; unknown: {unknown or 'none listed'}")
+    return Schedule(
+        enabled=bool(raw.get("enabled", True)),
+        times=times,
+        time_zone=str(raw.get("time_zone") or "UTC"),
+        feeds=scheduled,
     )
 
 

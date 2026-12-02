@@ -17,6 +17,7 @@ from workbench.config import ConfigError, load_yaml, parse_feed
 
 ITEM_TYPES = ["Lakehouse", "Warehouse", "Environment", "Notebook", "DataPipeline"]
 PIPELINE = "pl_ingest_feed"
+RUN_FEEDS = "pl_run_feeds"
 LAKEHOUSE = "lh_bronze"
 ONELAKE = "https://onelake.dfs.fabric.microsoft.com"
 OK, FAIL, WARN = "  [ok]  ", "  [FAIL]", "  [warn]"
@@ -139,6 +140,13 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print("  items")
     for name, item_type in _repo_items():
         print(f"    {'update' if (name, item_type) in existing else 'create'}  {name}.{item_type}")
+    if env.schedule:
+        sch = env.schedule
+        state = "enabled" if sch.enabled else "disabled"
+        print(f"  schedule    {RUN_FEEDS} daily at {', '.join(sch.times)} {sch.time_zone} ({state})")
+        print(f"              feeds: {', '.join(sch.feeds)}")
+    else:
+        print("  schedule    none (pl_run_feeds runs on demand)")
     print("  feed metadata -> lh_bronze Files/config/feeds/")
     for feed in env.feeds:
         print(f"    upload  {feed}.yml")
@@ -198,6 +206,39 @@ def _upload_feeds(env: Environment) -> None:
         print(f"  uploaded {target}")
 
 
+def schedule_body(env: Environment, now: datetime | None = None) -> dict:
+    """Fabric job scheduler payload for pl_run_feeds: daily at the configured local times."""
+    assert env.schedule is not None
+    start = (now or datetime.now(timezone.utc)).replace(microsecond=0)
+    return {
+        "enabled": env.schedule.enabled,
+        "configuration": {
+            "type": "Daily",
+            "times": list(env.schedule.times),
+            "localTimeZoneId": env.schedule.time_zone,
+            "startDateTime": start.strftime("%Y-%m-%dT%H:%M:%S"),
+            "endDateTime": (start + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%S"),
+        },
+    }
+
+
+def _apply_schedule(client: FabricClient, workspace_id: str, env: Environment) -> None:
+    pipeline_id = client.item_id(workspace_id, RUN_FEEDS, "DataPipeline")
+    if pipeline_id is None:
+        print(f"  {RUN_FEEDS} not deployed yet; schedule skipped")
+        return
+    if env.schedule is None:
+        if any(s.get("enabled") for s in client.schedules(workspace_id, pipeline_id)):
+            print(f"  warning: {RUN_FEEDS} has a schedule in Fabric but none in environments/{env.name}.yml")
+        return
+    action = client.put_schedule(workspace_id, pipeline_id, schedule_body(env))
+    sch = env.schedule
+    print(
+        f"  schedule {action}: {RUN_FEEDS} daily at {', '.join(sch.times)} {sch.time_zone}"
+        f" ({'enabled' if sch.enabled else 'disabled'}), feeds {', '.join(sch.feeds)}"
+    )
+
+
 def cmd_deploy(args: argparse.Namespace) -> int:
     from fabric_cicd import FabricWorkspace, publish_all_items
 
@@ -218,6 +259,7 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     if getattr(args, "config_only", False):
         print(f"Uploading feed metadata and platform settings to '{env.workspace}' [{env.name}] (items unchanged)")
         _upload_feeds(env)
+        _apply_schedule(client, workspace_id, env)
         return 0
 
     revision = _git_revision()
@@ -235,6 +277,7 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         )
     )
     _upload_feeds(env)
+    _apply_schedule(client, workspace_id, env)
     print(f"deployed {revision} to '{env.workspace}'")
     return 0
 
@@ -242,6 +285,8 @@ def cmd_deploy(args: argparse.Namespace) -> int:
 # --- run -------------------------------------------------------------------------------------
 def cmd_run(args: argparse.Namespace) -> int:
     env = load_environment(args.env)
+    if args.feed is None:
+        return _run_scheduled(env)
     if args.feed not in env.feeds:
         print(f"feed '{args.feed}' is not deployed to '{env.name}' (feeds: {', '.join(env.feeds)})")
         return 1
@@ -265,25 +310,59 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_scheduled(env: Environment) -> int:
+    """Run pl_run_feeds now: what the schedule does, on demand."""
+    if env.schedule is None:
+        print(f"no schedule in environments/{env.name}.yml; use --feed to run one feed")
+        return 1
+    client = FabricClient(_credential())
+    workspace_id = client.workspace_id(env.workspace)
+    pipeline_id = workspace_id and client.item_id(workspace_id, RUN_FEEDS, "DataPipeline")
+    if not workspace_id or not pipeline_id:
+        print(f"{RUN_FEEDS} not found in '{env.workspace}'; deploy first")
+        return 1
+    print(f"Running {RUN_FEEDS} in '{env.workspace}': {', '.join(env.schedule.feeds)} ...")
+    job = client.run_pipeline(workspace_id, pipeline_id, {}, timeout_s=3 * 3600)
+    _print_run(client, workspace_id, job)
+    if job["status"] != "Completed":
+        print(f"run failed: {(job.get('failureReason') or {}).get('message', '')[:400]}")
+        return 1
+    print("run outcome: completed")
+    return 0
+
+
 EVIDENCE_KEYS = ("batch_id", "outcome", "rows_in_batch", "total_rows", "distinct_keys", "null_keys", "batches")
 
 
 def _print_run(client: FabricClient, workspace_id: str, job: dict) -> str | None:
     """Print a pipeline run's activities and the evidence each notebook returned; return the outcome."""
     print(f"  run {job['status']:<10} {job.get('startTimeUtc', '')[:19]} -> {(job.get('endTimeUtc') or '')[:19]}")
+    return _print_activities(client, workspace_id, job["id"])
+
+
+def _print_activities(client: FabricClient, workspace_id: str, run_id: str, indent: str = "    ") -> str | None:
     now = datetime.now(timezone.utc)
     window = ((now - timedelta(days=7)).isoformat(), (now + timedelta(hours=1)).isoformat())
     outcome = None
-    for activity in client.activity_runs(workspace_id, job["id"], *window):
+    for activity in client.activity_runs(workspace_id, run_id, *window):
         seconds = (activity.get("durationInMs") or 0) / 1000
-        print(f"    - {activity['activityName']:<18} {activity['status']:<10} {seconds:6.0f}s")
-        exit_value = ((activity.get("output") or {}).get("result") or {}).get("exitValue")
+        output = activity.get("output") or {}
+        child_run = output.get("pipelineRunId")
+        if child_run:  # a pl_ingest_feed run started by pl_run_feeds: show that feed's steps
+            feed = ((activity.get("input") or {}).get("parameters") or {}).get("feed", "?")
+            print(f"{indent}- feed {feed:<16} {activity['status']:<10} {seconds:6.0f}s")
+            _print_activities(client, workspace_id, child_run, indent + "    ")
+            continue
+        if activity["activityName"] == "Each feed":
+            continue
+        print(f"{indent}- {activity['activityName']:<18} {activity['status']:<10} {seconds:6.0f}s")
+        exit_value = (output.get("result") or {}).get("exitValue")
         if exit_value and activity["status"] == "Succeeded":
             result = json.loads(exit_value)
             outcome = result.get("outcome", outcome)
-            print(f"        {json.dumps({k: result[k] for k in EVIDENCE_KEYS if k in result})}")
+            print(f"{indent}    {json.dumps({k: result[k] for k in EVIDENCE_KEYS if k in result})}")
         if activity["status"] == "Failed":
-            print(f"        {(activity.get('error') or {}).get('message', '')[:400]}")
+            print(f"{indent}    {(activity.get('error') or {}).get('message', '')[:400]}")
     return outcome
 
 
@@ -292,12 +371,17 @@ def cmd_status(args: argparse.Namespace) -> int:
     env = load_environment(args.env)
     client = FabricClient(_credential())
     workspace_id = client.workspace_id(env.workspace)
-    pipeline_id = workspace_id and client.item_id(workspace_id, PIPELINE, "DataPipeline")
-    if not workspace_id or not pipeline_id:
-        print(f"{PIPELINE} not found in '{env.workspace}'; deploy first")
+    if not workspace_id:
+        print(f"workspace '{env.workspace}' not found; deploy first")
+        return 1
+    pipeline = RUN_FEEDS if args.scheduled else PIPELINE
+    pipeline_id = client.item_id(workspace_id, pipeline, "DataPipeline")
+    if not pipeline_id:
+        print(f"{pipeline} not found in '{env.workspace}'; deploy first")
         return 1
     runs = client.job_runs(workspace_id, pipeline_id)[: args.last]
-    print(f"Last {len(runs)} run(s) of {PIPELINE} in '{env.workspace}'")
+    started_by = "scheduled or on-demand runs of all feeds" if args.scheduled else "single-feed runs"
+    print(f"Last {len(runs)} run(s) of {pipeline} in '{env.workspace}' ({started_by})")
     for job in runs:
         _print_run(client, workspace_id, job)
     return 0

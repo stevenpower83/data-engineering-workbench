@@ -8,6 +8,13 @@ feeds:                              # feeds/<name>.yml deployed to this environm
   - jaffle_orders
   - jaffle_customers
   - jaffle_orders_drill             # failure drill (docs/operations.md)
+schedule:                           # optional: pl_run_feeds runs these feeds in order, daily
+  enabled: true
+  daily_at: ["06:00"]
+  time_zone: AUS Eastern Standard Time   # Windows time zone id
+  feeds:
+    - jaffle_customers
+    - jaffle_orders
 dbt:                                # optional: leave these unset for ingestion only
   host: ${DBT_CLOUD_HOST:-}
   account_id: ${DBT_CLOUD_ACCOUNT_ID:-}
