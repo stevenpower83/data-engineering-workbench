@@ -15,7 +15,10 @@ COMMANDS = {
     "plan": (commands.cmd_plan, "show what deploy would create or update (read-only)"),
     "bootstrap": (commands.cmd_bootstrap, "create the workspace if missing and apply workspace settings"),
     "deploy": (commands.cmd_deploy, "build the library, publish Fabric items and upload feed metadata"),
-    "run": (commands.cmd_run, "run pl_ingest_feed for a feed and print the evidence"),
+    "run": (
+        commands.cmd_run,
+        "run one feed (pl_ingest_feed), or all scheduled feeds (pl_run_feeds), and print the evidence",
+    ),
     "status": (commands.cmd_status, "show recent pipeline runs with activities and evidence (read-only)"),
 }
 
@@ -35,8 +38,15 @@ def main(argv: list[str] | None = None) -> int:
             )
         if name == "status":
             p.add_argument("--last", type=int, default=3, help="number of recent runs (default: 3)")
+            p.add_argument(
+                "--scheduled",
+                action="store_true",
+                help="show pl_run_feeds runs (all feeds) instead of single-feed runs",
+            )
         if name == "run":
-            p.add_argument("--feed", required=True, help="feed name (a file in feeds/)")
+            p.add_argument(
+                "--feed", help="feed name (a file in feeds/); omit to run pl_run_feeds (the scheduled feeds)"
+            )
             p.add_argument(
                 "--expect",
                 choices=["landed", "loaded", "skipped", "resumed"],

@@ -218,6 +218,50 @@ PIPELINE = {
 }
 
 
+# Runs a list of feeds one after another through pl_ingest_feed. This is the pipeline the
+# schedule triggers (a schedule can't pass parameters, so the feed list is the parameter's
+# default, rendered per environment by `deploy` from `schedule.feeds`).
+RUN_FEEDS = {
+    "properties": {
+        "description": "Run every scheduled feed through pl_ingest_feed, one at a time. "
+        "Triggered by the schedule; the feed list is rendered per environment at deploy time.",
+        "concurrency": 1,
+        "parameters": {"feeds": {"type": "array", "defaultValue": []}},
+        "activities": [
+            {
+                "name": "Each feed",
+                "type": "ForEach",
+                "dependsOn": [],
+                "typeProperties": {
+                    # Sequential: feeds share bronze and the dbt job. A failed feed doesn't stop
+                    # the others; the loop (and so the run) still ends Failed.
+                    "isSequential": True,
+                    "items": {"value": "@pipeline().parameters.feeds", "type": "Expression"},
+                    "activities": [
+                        {
+                            "name": "Ingest feed",
+                            "type": "ExecutePipeline",
+                            "dependsOn": [],
+                            "policy": {"secureInput": False},
+                            "typeProperties": {
+                                "pipeline": {
+                                    "referenceName": logical_id("pl_ingest_feed.DataPipeline"),
+                                    "type": "PipelineReference",
+                                },
+                                "waitOnCompletion": True,
+                                "parameters": {"feed": {"value": "@item()", "type": "Expression"}},
+                            },
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+}
+
+PIPELINES = {"pl_ingest_feed": PIPELINE, "pl_run_feeds": RUN_FEEDS}
+
+
 def write(path: Path, content: dict) -> None:
     path.write_text(json.dumps(content, indent=4) + "\n", encoding="utf-8")
 
@@ -225,5 +269,6 @@ def write(path: Path, content: dict) -> None:
 if __name__ == "__main__":
     for name, content in NOTEBOOKS.items():
         write(HERE / f"{name}.Notebook" / "notebook-content.ipynb", content)
-    write(HERE / "pl_ingest_feed.DataPipeline" / "pipeline-content.json", PIPELINE)
+    for name, content in PIPELINES.items():
+        write(HERE / f"{name}.DataPipeline" / "pipeline-content.json", content)
     print("generated notebook and pipeline definitions")

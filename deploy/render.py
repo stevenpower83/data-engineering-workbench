@@ -11,6 +11,7 @@ The source tree is never modified; fabric-cicd publishes from the build folder.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -75,6 +76,12 @@ def render(env: Environment) -> Build:
         (FABRIC / "parameter.yml").read_text(encoding="utf-8").replace("__ENVIRONMENT__", env.parameter_key),
         encoding="utf-8",
     )
+
+    # A schedule can't pass parameters, so the scheduled feed list becomes pl_run_feeds' default.
+    run_feeds = fabric / "pl_run_feeds.DataPipeline" / "pipeline-content.json"
+    content = json.loads(run_feeds.read_text(encoding="utf-8"))
+    content["properties"]["parameters"]["feeds"]["defaultValue"] = list(env.schedule.feeds if env.schedule else ())
+    run_feeds.write_text(json.dumps(content, indent=4) + "\n", encoding="utf-8")
 
     settings = fabric / ENVIRONMENT_ITEM / "Setting"
     settings.mkdir(parents=True)
