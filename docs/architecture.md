@@ -9,7 +9,7 @@
 | **Landing** | `lh_bronze/Files/landing/<system>/<feed>/ingest_date=<date>/batch_id=<id>/` | *Land batch* | Exactly what arrived, written once, with `_manifest.json` written last |
 | **Bronze** | `lh_bronze` Delta tables, one schema per source system (`jaffle.orders`) | *Load bronze* | Source schema as delivered + audit columns; idempotent per batch; additive schema changes only |
 | **Control** | `lh_bronze` → `ctl.batch_log` | both steps | One row per batch: fingerprint, landing folder, status, attempts, rows, run id, error |
-| **Silver / gold** | Fabric Warehouse `wh_analytics`, built by dbt | dbt Cloud | dbt owns sources, models and tests (see [dbt.md](dbt.md)); built and tested in an audit schema, published only when tests pass; staging is live, marts are next |
+| **Silver / gold** | Fabric Warehouse `wh_analytics`, built by dbt | dbt Cloud | dbt owns sources, models and tests (see [dbt.md](dbt.md)); built and tested in an audit schema, published only when tests pass; staging and the `fct_orders` / `dim_customers` marts are live |
 
 Landing sits inside the bronze lakehouse's **Files** area, the standard Fabric layout. When
 external systems push files in, the production pattern is a separate ADLS container (external
