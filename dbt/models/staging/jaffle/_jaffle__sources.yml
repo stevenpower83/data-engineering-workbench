@@ -1,0 +1,12 @@
+version: 2
+
+sources:
+  - name: jaffle                     # the name you'll use in source('jaffle', ...)
+    description: Jaffle Shop sample data, landed by the workbench ingestion pipeline.
+    database: lh_bronze              # the lakehouse: dbt reads it cross-database from wh_analytics
+    schema: jaffle                   # bronze schema = source system
+    tables:
+      - name: orders
+        description: Bronze orders as delivered, one row per order per landed batch.
+        config:
+          loaded_at_field: _ingested_at
