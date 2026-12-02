@@ -26,7 +26,7 @@ when all tests pass ([write-audit-publish](#write-audit-publish)).
 
 ![dbt on Fabric: sources, staging and marts, tested, built into Fabric Warehouse](images/07-dbt-on-fabric.png)
 
-![Lineage in dbt Studio: the bronze source feeding the staging model](images/screens/08-dbt-lineage.png)
+![Lineage in dbt Catalog: the two bronze sources, staging models, fct_orders and dim_customers](images/screens/08-dbt-lineage.png)
 
 ## The project
 
@@ -60,6 +60,8 @@ per source, and YAML files prefixed with `_`.
 | **Reconciliation** | Two singular tests: every order id ever delivered to bronze is in `fct_orders` and nothing extra; `dim_customers` order counts add up to `fct_orders`. |
 
 ![The staging model in dbt Studio, with a passing build](images/screens/06-dbt-studio-model.png)
+
+![dim_customers in dbt Catalog: every test passing, including the reconciliation test, with its upstream sources](images/screens/12-dbt-catalog-dim-customers.png)
 
 ## Environments and jobs
 
