@@ -9,16 +9,24 @@ flowchart LR
     subgraph lh_bronze [lh_bronze · bronze]
         BO[(jaffle.orders)]
         BC[(jaffle.customers)]
+        NO[(northwind.orders)]
+        NC[(northwind.customers)]
     end
     subgraph wh_analytics [wh_analytics · built by dbt]
         SO[stg_jaffle__orders]
         SC[stg_jaffle__customers]
+        NSO[stg_northwind__orders]
+        NSC[stg_northwind__customers]
         F[fct_orders]
         D[dim_customers]
+        X[fct_sales_orders<br/>both systems]
     end
     BO --> SO --> F
     BC --> SC --> F --> D
     SC --> D
+    NO --> NSO --> X
+    NC --> NSC -.->|relationships test| NSO
+    SO --> X
 ```
 
 Every model is built and tested in `analytics__audit` first, and published to `analytics` only
@@ -39,13 +47,18 @@ dbt/
     _jaffle__models.yml                 # grain, column docs and tests
     stg_jaffle__orders.sql              # rename, type, latest delivery per order
     stg_jaffle__customers.sql           # the same for customers
+  models/staging/northwind/             # OData source: bronze holds strings, staging types them
+    stg_northwind__orders.sql
+    stg_northwind__customers.sql
   models/marts/
     _marts__models.yml
     fct_orders.sql                      # gold: one row per order, with its customer
     dim_customers.sql                   # gold: one row per customer, with order history
+    fct_sales_orders.sql                # gold: orders from both source systems in one shape
   tests/
     assert_fct_orders_reconciles_to_bronze.sql
     assert_customer_order_counts_reconcile.sql
+    assert_sales_orders_reconcile_by_system.sql
 ```
 
 Conventions follow dbt Labs' style guide: `stg_<source>__<entity>`, `fct_`/`dim_` marts, one folder
@@ -53,11 +66,12 @@ per source, and YAML files prefixed with `_`.
 
 | Piece | What it does |
 |---|---|
-| **Sources** `jaffle.orders`, `jaffle.customers` | Point at the bronze tables in `lh_bronze`. `loaded_at_field: _ingested_at` (the ingestion audit column) drives `dbt source freshness`: warn after 24 hours, error after 72. |
-| **Staging** `stg_jaffle__*` | Rename and type columns. Bronze is append-only, so staging keeps each record **as of its latest delivery**. Duplicates *within* one delivery are kept on purpose, so tests catch them. |
+| **Sources** `jaffle.*`, `northwind.*` | Point at the bronze tables in `lh_bronze`. `loaded_at_field: _ingested_at` (the ingestion audit column) drives `dbt source freshness`: warn after 24 hours, error after 72. |
+| **Staging** `stg_jaffle__*`, `stg_northwind__*` | Rename and type columns (Northwind's OData values arrive as strings: ISO dates and decimals are cast here). Bronze is append-only, so staging keeps each record **as of its latest delivery**. Duplicates *within* one delivery are kept on purpose, so tests catch them. |
 | **Marts** `fct_orders`, `dim_customers` | The gold tables consumers read: orders with their customer, and customers with first and latest order dates and order count (customers without orders included). |
+| **Cross-source mart** `fct_sales_orders` | Orders from both systems in one shape, keyed `<source_system>:<order_id>` because each system has its own ids. |
 | **Tests** | `unique` and `not_null` on every primary key; `relationships` from orders to customers; `accepted_values` on order status. |
-| **Reconciliation** | Two singular tests: every order id ever delivered to bronze is in `fct_orders` and nothing extra; `dim_customers` order counts add up to `fct_orders`. |
+| **Reconciliation** | Three singular tests: every order id ever delivered to bronze is in `fct_orders` and nothing extra; `dim_customers` order counts add up to `fct_orders`; `fct_sales_orders` holds exactly each system's staged orders. |
 
 ![The staging model in dbt Studio, with a passing build](images/screens/06-dbt-studio-model.png)
 

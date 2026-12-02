@@ -65,6 +65,7 @@ parameter and the notebooks read its metadata from `lh_bronze/Files/config/feeds
 | Source type | Reads | Batch identity |
 |---|---|---|
 | `http_file` | one file over HTTP(S) | Content-MD5, else ETag + size, from an HTTP HEAD request |
+| `odata` | one OData entity set (v4, or v2 as SAP Gateway serves it), following the service's paging | SHA-256 of the records; landing checks the count against `$count` |
 
 | Strategy | Use when | Rerun behaviour |
 |---|---|---|

@@ -72,6 +72,9 @@ publishes the Spark environment with the library. Later deploys only republish w
 uv run python -m deploy run --feed jaffle_orders
 ```
 
+The source is dbt's public sample dataset: the feed downloads the orders Parquet file, with no
+credentials needed ([`feeds/jaffle_orders.yml`](../feeds/jaffle_orders.yml)).
+
 You'll see each pipeline activity (Land batch, Load bronze and, if dbt is configured, Transform
 (dbt)), its duration and the evidence it returned (batch id, rows, distinct keys, null keys). Run it
 again and the outcome is `skipped`: same content, same batch. `uv run python -m deploy status`
