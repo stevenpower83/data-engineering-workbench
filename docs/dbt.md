@@ -1,0 +1,101 @@
+# dbt
+
+dbt owns everything after bronze: source declarations, models, tests and documentation. It runs on
+**dbt Cloud** against the Fabric Warehouse **`wh_analytics`**, reading bronze Delta tables
+**cross-database** from the lakehouse **`lh_bronze`**.
+
+```mermaid
+flowchart LR
+    B[(lh_bronze.jaffle.orders<br/>bronze Delta)] -->|"source('jaffle','orders')"| S[stg_jaffle__orders<br/>view]
+    S --> T{{tests<br/>unique · not_null}}
+    subgraph wh_analytics
+        S
+    end
+```
+
+![dbt on Fabric: sources, staging and marts, tested, built into Fabric Warehouse](images/07-dbt-on-fabric.png)
+
+![Lineage in dbt Studio: the bronze source feeding the staging model](images/screens/08-dbt-lineage.png)
+
+## The project
+
+```
+dbt/
+  dbt_project.yml                       # staging = views, marts = tables
+  models/staging/jaffle/
+    _jaffle__sources.yml                # bronze tables as dbt sources, with freshness
+    _jaffle__models.yml                 # grain, column docs and tests
+    stg_jaffle__orders.sql              # rename, type, latest delivery per order
+```
+
+Conventions follow dbt Labs' style guide: `stg_<source>__<entity>`, one folder per source, and
+YAML files prefixed with `_`.
+
+| Piece | What it does |
+|---|---|
+| **Source** `jaffle.orders` | Points at `lh_bronze.jaffle.orders`. `loaded_at_field: _ingested_at` (the ingestion audit column) drives `dbt source freshness`: warn after 24 hours, error after 72. |
+| **Staging** `stg_jaffle__orders` | Renames and types columns. Bronze is append-only, so staging keeps each order **as of its latest delivery**. Duplicates *within* one delivery are kept on purpose, so tests catch them. |
+| **Tests** | `unique` and `not_null` on `order_id`, the documented grain (one row per order). |
+
+![The staging model in dbt Studio, with a passing build](images/screens/06-dbt-studio-model.png)
+
+## Environments and jobs
+
+| dbt Cloud | Schema | Runs |
+|---|---|---|
+| **Development** (dbt Studio) | `dbt_<you>` | Your `dbt build` while you develop |
+| **CI job** | `dbt_cloud_pr_<job>_<pr>`, dropped after merge | On every pull request: `dbt build --select state:modified+`, deferring to Production for unchanged models. Reports a `dbt Cloud` check on the PR. |
+| **Production job** | `analytics` | `dbt source freshness`, `dbt build`, docs. Triggered by the Fabric pipeline after each new batch, or by hand. |
+
+![All three checks on a pull request, including dbt Cloud](images/screens/11-github-pr-checks.png)
+
+> **First run:** the CI job defers to Production's last run to work out what changed. Until
+> Production has run once, CI is cancelled with "could not locate the manifest of another job's
+> previous run". Run the Production job once to create that baseline.
+
+## How the Fabric pipeline hands over to dbt
+
+After **Load bronze**, the **Transform (dbt)** step (notebook `nb_transform_dbt`):
+
+1. **Refreshes the `lh_bronze` SQL endpoint** with Fabric's
+   [refresh metadata API](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/refresh-sql-endpoint-metadata),
+   so dbt's cross-database read sees the new Delta commit.
+2. **Runs the production job and waits.** The trigger cause records the feed, batch and pipeline run,
+   so dbt's run history points back to Fabric.
+3. **Fails the activity if dbt fails.** There's no retry: a failing test needs a fix, not a rerun.
+
+![A dbt Cloud run triggered by the Fabric pipeline](images/screens/09-dbt-run-from-fabric.png)
+
+![dbt's objects in wh_analytics: production and development schemas](images/screens/10-fabric-dbt-output.png)
+
+## Setup
+
+1. **dbt Cloud project.** Connect GitHub (the dbt Cloud GitHub app, limited to this repo) and set the
+   **project subdirectory** to `dbt`. Use dbt version **v1 Latest**: the v2 (Fusion) engine doesn't
+   run the Fabric adapter.
+2. **Fabric connection.** Server is your workspace SQL host, port 1433, database `wh_analytics`.
+   Authenticate with a **service principal** that is a **Member** of the workspace. The Fabric tenant
+   setting *Service principals can call Fabric public APIs* must be on.
+3. **Environments.** Development (your credentials, schema `dbt_<you>`) and Production (deployment
+   profile with the service principal, schema `analytics`).
+4. **Jobs.** A CI job (triggered by pull requests, deferring to Production) and a Production job
+   (`dbt build`, with source freshness and docs enabled).
+5. **Fabric → dbt trigger.**
+   - Create a dbt **service token** with *Job Admin* and *Metadata Only* on the project.
+   - Store it in Azure Key Vault as secret **`dbt-cloud-api-token`**.
+   - Give the identity that runs the pipeline (its owner) **Key Vault Secrets User** on the vault.
+   - Set `DBT_CLOUD_HOST`, `DBT_CLOUD_ACCOUNT_ID`, `DBT_CLOUD_PROD_JOB_ID` and `KEY_VAULT_URI` in
+     `.env`, then deploy. The CLI renders them into `Files/config/platform.yml` (no secrets) for the
+     notebook.
+
+   Leave those variables unset and the pipeline runs ingestion only.
+6. **Commit identity.** Studio commits use your dbt login email. Merge pull requests with
+   **squash** (enforced on `main`) so `main` carries your GitHub identity instead.
+
+## Developing
+
+- **In dbt Studio:** create a branch, edit, then preview, `dbt build --select <model>`, look at the
+  compiled code and lineage, and **Commit and sync**. Open the pull request from Studio.
+- **In VS Code:** pull the branch, edit, push. The CI job builds the pull request the same way.
+- **Merge** when `checks`, `wheel` and `dbt Cloud` are green. The next new batch, or a manual
+  Production run, deploys it.

@@ -1,8 +1,149 @@
-# data-engineering-workbench
-My personal workbench for building and testing metadata-driven data pipelines. I use it to explore how ingestion, transformation and reconciliation patterns carry across different sources and platforms
+<div align="center">
 
-## Examples
+# Data Engineering Workbench
 
-| Example | What it tries |
+**Metadata-driven ingestion on Microsoft Fabric, transformed and tested with dbt, deployed as code.**
+
+[![CI](https://github.com/stevenpower83/data-engineering-workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stevenpower83/data-engineering-workbench/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Microsoft Fabric](https://img.shields.io/badge/Microsoft%20Fabric-lakehouse%20%2B%20warehouse-117865)
+![dbt](https://img.shields.io/badge/dbt%20Cloud-staging%20%2B%20tests-FF694B?logo=dbt&logoColor=white)
+![fabric-cicd](https://img.shields.io/badge/deploy-fabric--cicd-5C2D91)
+
+[How it works](#how-it-works) · [What it shows](#what-it-shows) · [Documentation](#documentation) · [Quick start](#quick-start) · [Status](#status)
+
+</div>
+
+![How the workbench works: sources land and load to bronze under Fabric pipelines, which trigger dbt to build tested silver and gold models](docs/images/01-overview.png)
+
+A personal lab for building data pipelines the way a production platform would: every source is
+configuration, every run is safe to repeat, every row can be traced, and nothing reaches `main`
+without passing checks.
+
+## How it works
+
+### 1 · One pipeline runs every feed
+
+```mermaid
+flowchart LR
+    S([Source file]):::src -->|Land batch| L[(Landing<br/>raw file + manifest)]:::lake
+    L -->|Load bronze| B[(Bronze<br/>Delta table)]:::lake
+    B -->|Transform| D[dbt models<br/>tested]:::dbt
+    classDef src fill:#eef2f7,stroke:#64748b,color:#1e293b
+    classDef lake fill:#e0f2f1,stroke:#117865,color:#0f3d38
+    classDef dbt fill:#fff1ec,stroke:#ff694b,color:#5a1e0e
+```
+
+A feed is one YAML file. The Fabric pipeline `pl_ingest_feed` lands the file untouched, loads it
+into a bronze Delta table with lineage columns, then starts dbt to build and test the models.
+
+### 2 · Safe to run again
+
+```mermaid
+flowchart LR
+    F([Fingerprint the source]):::src --> Q{Seen this<br/>content?}
+    Q -->|yes, loaded| K[Skip<br/>nothing written]:::ok
+    Q -->|yes, unfinished| R[Resume<br/>same batch]:::ok
+    Q -->|no| N[New batch<br/>appended]:::ok
+    classDef src fill:#eef2f7,stroke:#64748b,color:#1e293b
+    classDef ok fill:#e0f2f1,stroke:#117865,color:#0f3d38
+```
+
+Each batch gets an id from its content. Rerunning never duplicates rows, and a failed load picks up
+where it stopped.
+
+### 3 · Every row is traceable
+
+```mermaid
+flowchart LR
+    M[dbt model row]:::dbt --> B[Bronze row<br/>_batch_id]:::lake --> F[Landed file<br/>+ manifest]:::lake --> P[Fabric<br/>pipeline run]:::src
+    classDef src fill:#eef2f7,stroke:#64748b,color:#1e293b
+    classDef lake fill:#e0f2f1,stroke:#117865,color:#0f3d38
+    classDef dbt fill:#fff1ec,stroke:#ff694b,color:#5a1e0e
+```
+
+### 4 · Changes ship through checks
+
+```mermaid
+flowchart LR
+    C([Change]):::src --> PR[Pull request]:::src --> CI{{CI: lint · types · tests<br/>+ dbt build}}:::dbt --> MN[main]:::src --> FB[Fabric<br/>fabric-cicd]:::lake
+    classDef src fill:#eef2f7,stroke:#64748b,color:#1e293b
+    classDef lake fill:#e0f2f1,stroke:#117865,color:#0f3d38
+    classDef dbt fill:#fff1ec,stroke:#ff694b,color:#5a1e0e
+```
+
+### See it run
+
+| Fabric pipeline | Lineage on bronze rows | dbt run started by Fabric |
+|:---:|:---:|:---:|
+| ![A pl_ingest_feed run: Land batch, Load bronze and Transform (dbt), all succeeded](docs/images/screens/02-fabric-pipeline-run.png) | ![Bronze rows with audit columns](docs/images/screens/04-bronze-lineage.png) | ![dbt Cloud run triggered by Fabric](docs/images/screens/09-dbt-run-from-fabric.png) |
+
+## What it shows
+
+| | |
 |---|---|
-| [fabric-dbt-ingestion](examples/fabric-dbt-ingestion/README.md) | Parquet file → Fabric Warehouse raw table with batch identity and replay checks → dbt source, staging model and tests |
+| **Feeds are configuration** | One YAML file per source. The second feed, `jaffle_customers`, needed no code. |
+| **Replay-safe by design** | Content-based batch identity: the same file is skipped, a new one is appended, an interrupted load resumes. |
+| **Lineage on every row** | `_batch_id`, `_source_file`, `_ingested_at`, `_pipeline_run_id` link each row to its file, its Fabric run and the dbt run it triggered. |
+| **dbt owns transformation** | Sources over bronze, staging models with tests and freshness, CI on every pull request, production runs from the Fabric pipeline. |
+| **Runs like production** | Retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
+| **Tested under failure** | A deliberate bad delivery was stopped by a dbt test, then recovered and reconciled. [Read the drill](docs/operations.md#failure-drill). |
+| **Deployed as code** | Fabric items published with Microsoft's `fabric-cicd`; per-environment settings; no tenant IDs in the repo. |
+
+## Documentation
+
+| If you want to… | Read |
+|---|---|
+| Deploy it into your own Fabric workspace | [Getting started](docs/getting-started.md) |
+| Understand the layers, batch identity and orchestration | [Architecture](docs/architecture.md) |
+| See how dbt is set up and triggered | [dbt](docs/dbt.md) |
+| Onboard a new source | [Adding a feed](docs/adding-a-feed.md) |
+| Add a new source type or load strategy | [Extending](docs/extending.md) |
+| Monitor, rerun, diagnose, and see the failure drill | [Operations](docs/operations.md) |
+| Understand CI, branch rules and deployment | [CI/CD](docs/ci-cd.md) |
+| Check the conventions and the checks that enforce them | [Standards](docs/standards.md) |
+
+## Quick start
+
+You need a Fabric workspace on a trial or paid capacity, [uv](https://docs.astral.sh/uv/) and the
+Azure CLI. dbt is optional.
+
+```bash
+cp .env.example .env              # set your workspace name (dbt settings are optional)
+az login
+uv run python -m deploy doctor    # checks tools, sign-in, workspace, capacity (read-only)
+uv run python -m deploy plan      # shows what will be created (read-only)
+uv run python -m deploy deploy    # builds the library, publishes items, uploads feed config
+uv run python -m deploy run --feed jaffle_orders
+uv run python -m deploy status    # recent runs, each step's evidence
+```
+
+<details><summary><b>Repository layout</b></summary>
+
+| Path | What's there |
+|---|---|
+| [`src/workbench/`](src/workbench) | The ingestion library (a wheel), attached to Fabric notebooks through an Environment |
+| [`feeds/`](feeds) | One YAML file per source |
+| [`environments/`](environments) | One file per deployment target: workspace, Spark size, feeds, optional dbt job |
+| [`fabric/`](fabric) | Fabric items: lakehouse, warehouse `wh_analytics`, environment, three notebooks, pipeline |
+| [`dbt/`](dbt) | The dbt project: sources, staging models, tests (dbt Cloud project subdirectory) |
+| [`deploy/`](deploy) | The CLI: `validate`, `doctor`, `plan`, `bootstrap`, `deploy`, `run`, `status` |
+| [`tests/`](tests) | Unit, contract and repository-rule tests, plus drill fixtures |
+| [`docs/`](docs) | The guides above, with diagrams and screenshots |
+| [`examples/`](examples) | Experiment 0 (direct warehouse load), superseded, kept for comparison |
+
+</details>
+
+## Status
+
+| Area | State |
+|---|---|
+| File feeds → landing → bronze, replay and recovery | ✅ Verified in Fabric |
+| Second feed by configuration only | ✅ Verified |
+| Clean-room deploy into an empty workspace | ✅ Verified |
+| dbt source, staging, tests and freshness; dev, CI and production jobs | ✅ Verified |
+| Fabric pipeline triggers dbt (SQL endpoint refresh, Key Vault token) | ✅ Verified |
+| Failure drill: duplicate delivery caught by dbt, then recovered | ✅ Verified |
+| Marts, reconciliation tests, write-audit-publish | ⏳ Next |
+| SAP OData and PostgreSQL sources, merge and watermark strategies | ⏳ Planned |
+| CD from GitHub Actions with OIDC | 🔧 Ready; needs a federated credential |
