@@ -109,3 +109,47 @@ def test_schedule_rejects_bad_times_and_feeds_not_deployed(change, message):
 
 def test_no_schedule_section_means_no_schedule():
     assert parse_environment("lab", ENV, {"WS": "w"}).schedule is None
+
+
+ALERTED = (
+    ENV
+    + """
+alert:
+  email: ${ALERT_EMAIL:-}
+  outlook_connection: ${ALERT_CONN:-}
+"""
+)
+CONN = "00000000-0000-0000-0000-000000000001"
+
+
+def test_alert_unset_means_no_alert_activities():
+    assert parse_environment("lab", ALERTED, {"WS": "w"}).alert is None
+
+
+def test_alert_renders_email_then_fail_on_the_loops_failure_path():
+    from deploy.render import alert_activities
+
+    env = parse_environment(
+        "lab", ALERTED, {"WS": "w", "ALERT_EMAIL": "a@example.com; b@example.com", "ALERT_CONN": CONN}
+    )
+    assert env.alert is not None and env.alert.emails == ("a@example.com", "b@example.com")
+    email, fail = alert_activities(env.alert)
+    assert email["type"] == "Office365Email" and email["typeProperties"]["to"] == "a@example.com;b@example.com"
+    assert email["dependsOn"] == [{"activity": "Each feed", "dependencyConditions": ["Failed"]}]
+    assert email["externalReferences"] == {"connection": CONN}
+    # without Fail, a handled failure would leave the run marked Succeeded
+    assert fail["type"] == "Fail"
+    assert fail["dependsOn"] == [{"activity": "Alert on failure", "dependencyConditions": ["Completed"]}]
+
+
+@pytest.mark.parametrize(
+    "values, message",
+    [
+        ({"ALERT_EMAIL": "a@example.com"}, "connection id"),
+        ({"ALERT_CONN": CONN}, "addresses"),
+        ({"ALERT_EMAIL": " ; ", "ALERT_CONN": CONN}, "addresses"),
+    ],
+)
+def test_alert_needs_both_an_address_and_a_connection(values, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_environment("lab", ALERTED, {"WS": "w", **values})

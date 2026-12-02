@@ -76,7 +76,7 @@ The source is dbt's public sample dataset: the feed downloads the orders Parquet
 credentials needed ([`feeds/jaffle_orders.yml`](../feeds/jaffle_orders.yml)).
 
 You'll see each pipeline activity (Land batch, Load bronze and, if dbt is configured, Transform
-(dbt)), its duration and the evidence it returned (batch id, rows, distinct keys, null keys). Run it
+dbt), its duration and the evidence it returned (batch id, rows, distinct keys, null keys). Run it
 again and the outcome is `skipped`: same content, same batch. `uv run python -m deploy status`
 shows recent runs at any time.
 
@@ -103,7 +103,7 @@ In the Fabric portal:
 |---|---|
 | `unresolved placeholders: FABRIC_WORKSPACE` | Create `.env` from `.env.example` (step 2) |
 | `dbt section is missing [...]` | Set all of `DBT_CLOUD_HOST`, `DBT_CLOUD_ACCOUNT_ID`, `DBT_CLOUD_PROD_JOB_ID`, `KEY_VAULT_URI`, or none of them |
-| Transform (dbt) fails reading the secret | The pipeline owner needs **Key Vault Secrets User** on the vault ([dbt.md](dbt.md#setup)) |
+| Transform dbt fails reading the secret | The pipeline owner needs **Key Vault Secrets User** on the vault ([dbt.md](dbt.md#setup)) |
 | `doctor`: workspace not found | Check the name in `.env`, or run `bootstrap` |
 | `doctor`: capacity not active | Resume the capacity, or assign the workspace to an active one |
 | Deploy sits on "Checking Environment Publish State" | Normal on the first deploy; Fabric is installing the library |

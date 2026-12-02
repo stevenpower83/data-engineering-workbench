@@ -68,7 +68,7 @@ A non-empty table proves nothing about a particular file. The control table and 
 list from the environment file's `schedule` section). A failed feed doesn't stop the others.
 
 `pl_ingest_feed(feed)` runs *Land batch* (notebook) → *New batch to load?* (If condition on the
-notebook's exit value) → *Load bronze* (notebook) → *Transform (dbt)* (notebook: refresh the
+notebook's exit value) → *Load bronze* (notebook) → *Transform dbt* (notebook: refresh the
 lakehouse SQL endpoint, then run the dbt Production job and wait). The notebooks share one Spark
 session (`sessionTag`, plus high concurrency for pipeline notebooks). The ingestion steps retry on
 transient errors; the dbt step doesn't. The pipeline runs one at a time. The notebooks return JSON evidence, which appears in the Monitor
@@ -79,7 +79,7 @@ sequenceDiagram
     participant P as pl_ingest_feed
     participant L as Land batch
     participant B as Load bronze
-    participant T as Transform (dbt)
+    participant T as Transform dbt
     participant D as dbt Cloud
     P->>L: feed, run id
     L->>L: fingerprint source (no download)

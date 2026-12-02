@@ -58,6 +58,14 @@ class Schedule:
 
 
 @dataclass(frozen=True)
+class Alert:
+    """Who is emailed when pl_run_feeds fails, through an Office 365 Outlook connection in Fabric."""
+
+    emails: tuple[str, ...]
+    outlook_connection: str  # Fabric connection id (created once in the Fabric UI)
+
+
+@dataclass(frozen=True)
 class Environment:
     name: str
     workspace: str
@@ -66,6 +74,7 @@ class Environment:
     feeds: tuple[str, ...]
     dbt: dict | None = None  # optional dbt step: host, account_id, job_id, key_vault_uri, token_secret
     schedule: Schedule | None = None  # optional daily run of pl_run_feeds
+    alert: Alert | None = None  # optional email when pl_run_feeds fails
 
     @property
     def parameter_key(self) -> str:
@@ -122,7 +131,21 @@ def parse_environment(name: str, text: str, env: dict[str, str]) -> Environment:
         feeds=feeds,
         dbt=dbt,
         schedule=schedule,
+        alert=_parse_alert(name, raw.get("alert")),
     )
+
+
+def _parse_alert(name: str, raw: dict | None) -> Alert | None:
+    raw = raw or {}
+    email, connection = str(raw.get("email") or "").strip(), str(raw.get("outlook_connection") or "").strip()
+    if not email and not connection:
+        return None  # values left unset: no alert
+    emails = tuple(e.strip() for e in email.split(";") if e.strip())
+    if not emails:
+        raise ConfigError(f"{name}: alert.email needs one or more addresses separated by ';'")
+    if not connection:
+        raise ConfigError(f"{name}: alert.outlook_connection needs the Fabric connection id")
+    return Alert(emails=emails, outlook_connection=connection)
 
 
 def _parse_schedule(name: str, raw: dict | None, feeds: tuple[str, ...]) -> Schedule | None:

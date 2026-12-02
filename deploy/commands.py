@@ -147,6 +147,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(f"              feeds: {', '.join(sch.feeds)}")
     else:
         print("  schedule    none (pl_run_feeds runs on demand)")
+    alert = env.alert
+    print(f"  alert       {f'email {len(alert.emails)} recipient(s) when {RUN_FEEDS} fails' if alert else 'none'}")
     print("  feed metadata -> lh_bronze Files/config/feeds/")
     for feed in env.feeds:
         print(f"    upload  {feed}.yml")

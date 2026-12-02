@@ -116,7 +116,7 @@ dbt runs inside it.
 
 ## How the Fabric pipeline hands over to dbt
 
-After **Load bronze**, the **Transform (dbt)** step (notebook `nb_transform_dbt`):
+After **Load bronze**, the **Transform dbt** step (notebook `nb_transform_dbt`):
 
 1. **Refreshes the `lh_bronze` SQL endpoint** with Fabric's
    [refresh metadata API](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/refresh-sql-endpoint-metadata),

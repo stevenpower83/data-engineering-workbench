@@ -10,7 +10,7 @@ How to monitor runs, rerun safely, diagnose failures, and what the failure drill
 |---|---|
 | Did the run succeed? How long did each step take? | Fabric **Monitor** hub → `pl_run_feeds` (scheduled) or `pl_ingest_feed` (one feed), or `uv run python -m deploy status [--scheduled]` |
 | What did a step log? | The notebook run snapshot (the icon next to the activity) |
-| Did dbt pass? Which test failed? | The dbt Cloud run linked in the *Transform (dbt)* output; its trigger names the feed, batch and pipeline run |
+| Did dbt pass? Which test failed? | The dbt Cloud run linked in the *Transform dbt* output; its trigger names the feed, batch and pipeline run |
 | Which batches exist, in what state, from which run? | `SELECT * FROM ctl.batch_log` on the `lh_bronze` SQL endpoint |
 | Where did this bronze row come from? | Its `_source_file` (landed file) and `_pipeline_run_id` (Fabric run) |
 | What exactly arrived? | `Files/landing/<system>/<feed>/ingest_date=…/batch_id=…/_manifest.json` (bytes, MD5, source fingerprint, run id) |
@@ -38,6 +38,34 @@ schedule:
 A scheduled run of unchanged sources is cheap: each feed is fingerprinted, found already loaded,
 and skipped, and dbt only runs after a new batch. Set `enabled: false` and redeploy to pause it.
 
+### Failure alert
+
+When any feed in a `pl_run_feeds` run fails, the pipeline emails the run id and where to look:
+
+```
+Each feed ──On fail──▶ Alert on failure (Office 365 Outlook) ──On completion──▶ Fail run
+```
+
+**Fail run** matters. Fabric marks a run as Succeeded when a failure path handles the error, so
+without it the run would look green in the Monitor hub once the email had gone out. Fail run keeps
+the run Failed, even if the email couldn't be sent.
+
+Setup, once per environment:
+
+1. In the Fabric UI, create an **Office 365 Outlook** connection: add an Office 365 Outlook activity
+   to any pipeline, choose **Connection → Browse all**, sign in with the account that sends the
+   email, then delete the activity without saving. Copy the connection id from **Settings → Manage
+   connections and gateways**.
+2. Set `ALERT_EMAIL` (one or more addresses, separated by `;`) and `ALERT_OUTLOOK_CONNECTION_ID`
+   in `.env`. The environment file reads them in its `alert:` section, so neither is committed.
+3. Run `deploy`. `deploy plan` shows `alert  email 1 recipient(s) when pl_run_feeds fails`.
+
+Leave both values unset and the alert activities aren't deployed. A failed run still fails; it just
+doesn't email.
+
+Verified by running `pl_run_feeds` with a feed that doesn't exist: the feed failed after its two
+retries, the email arrived, and the run ended Failed.
+
 ### Batch states (`ctl.batch_log.status`)
 
 ```mermaid
@@ -61,7 +89,7 @@ Cloud, not in the batch log.
 |---|---|
 | Same source content as a succeeded batch | Nothing. A rerun skips it and writes nothing. |
 | Failed while landing or loading bronze | Fix the cause, then rerun the pipeline. The batch resumes from what was committed: landing is reused if its manifest exists, and only this batch's rows are rewritten. |
-| **Transform (dbt) failed** | Published models are unchanged (write-audit-publish); the failed build is in `analytics__audit` to inspect. Fix the model or the data, then **rerun the dbt Production job** in dbt Cloud. Rerunning the pipeline won't rerun dbt: the batch already `succeeded`, so *Land batch* returns `skipped`. A corrected re-delivery from the source also triggers dbt. |
+| **Transform dbt failed** | Published models are unchanged (write-audit-publish); the failed build is in `analytics__audit` to inspect. Fix the model or the data, then **rerun the dbt Production job** in dbt Cloud. Rerunning the pipeline won't rerun dbt: the batch already `succeeded`, so *Land batch* returns `skipped`. A corrected re-delivery from the source also triggers dbt. |
 | New source content | A new batch, appended. dbt runs after it. |
 
 Not handled: two runs of the *same* feed at once. The pipeline's concurrency of 1 prevents it.
@@ -69,7 +97,7 @@ Not handled: two runs of the *same* feed at once. The pipeline's concurrency of 
 **Retries.** *Land batch* and *Load bronze* retry twice, 60 seconds apart. That's the right defence
 against transient platform errors such as capacity throttling, and the steps are idempotent. A
 deterministic error, such as a schema type change, fails on every retry, so read the first error.
-*Transform (dbt)* doesn't retry.
+*Transform dbt* doesn't retry.
 
 ## Failure drill
 
@@ -86,7 +114,7 @@ and **v2** is the corrected re-delivery.
 |---|---|---|---|
 | 1 | v1 written with nanosecond timestamps | *Load bronze* failed: `PARQUET_TYPE_ILLEGAL: INT64 (TIMESTAMP(NANOS))` | Spark's reader. The batch is `failed` with the error; bronze is untouched. |
 | 2 | v1 with timezone-less timestamps | *Load bronze* failed: `SchemaDriftError: ORDER_DATE: timestamp -> timestamp_ntz` | The bronze schema policy (additive only), which refused a silent type change |
-| 3 | v1, types matching the source (INT96) | Bronze loaded 100 rows (99 distinct). *Transform (dbt)* failed: **`unique_stg_jaffle__orders_order_id` FAIL 1** | dbt's `unique` test, with order 42 as the offending key |
+| 3 | v1, types matching the source (INT96) | Bronze loaded 100 rows (99 distinct). *Transform dbt* failed: **`unique_stg_jaffle__orders_order_id` FAIL 1** | dbt's `unique` test, with order 42 as the offending key |
 | 4 | v2, corrected | Bronze loaded 99 rows. dbt passed. The pipeline completed in 4 minutes. | — |
 
 **Recovery reconciliation** (bronze against production staging, after run 4):
@@ -103,7 +131,7 @@ Runs 1 and 2 weren't planned: the fixture writer used different timestamp encodi
 source. They're kept because they show two more protections working. A guard test now requires
 fixtures to match the source's physical types.
 
-![The failed run: ingestion succeeded, Transform (dbt) failed](images/screens/03-fabric-failure.png)
+![The failed run: ingestion succeeded, Transform dbt failed](images/screens/03-fabric-failure.png)
 
 ![dbt Cloud: the unique test fails on order 42](images/screens/07b-dbt-test-failure.png)
 
@@ -137,7 +165,7 @@ must have new content: a repeat of an already-loaded file is skipped by design.
 
 ```bash
 # v1 (the bad delivery) is the feed's default
-uv run python -m deploy run --feed jaffle_orders_drill            # expect Transform (dbt) to fail
+uv run python -m deploy run --feed jaffle_orders_drill            # expect Transform dbt to fail
 # corrected re-delivery
 echo "DRILL_ORDERS_URI=<raw URL of tests/fixtures/drill/jaffle_orders_v2_corrected.parquet>" >> .env
 uv run python -m deploy deploy --config-only
@@ -161,6 +189,6 @@ If it persists, check **Monitor** for other running Spark jobs, or use a larger 
 1. `uv run python -m deploy status` (or `run`) prints the failing activity's error. In the portal,
    open the run in **Monitor** and select the failed activity.
 2. For ingestion steps, open the notebook run snapshot for the traceback and the library's step log.
-   For *Transform (dbt)*, follow the dbt run link in the error.
+   For *Transform dbt*, follow the dbt run link in the error.
 3. Check `ctl.batch_log` for the batch: `status`, `attempts` and `error` show where ingestion stopped.
 4. Fix the cause and rerun the right thing (see [Reruns](#reruns)).

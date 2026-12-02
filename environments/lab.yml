@@ -19,6 +19,9 @@ schedule:                           # optional: pl_run_feeds runs these feeds in
     - jaffle_orders
     - northwind_customers
     - northwind_orders
+alert:                              # optional: email when a pl_run_feeds run fails
+  email: ${ALERT_EMAIL:-}           # one or more addresses, separated by ';'
+  outlook_connection: ${ALERT_OUTLOOK_CONNECTION_ID:-}   # Office 365 Outlook connection id in Fabric
 dbt:                                # optional: leave these unset for ingestion only
   host: ${DBT_CLOUD_HOST:-}
   account_id: ${DBT_CLOUD_ACCOUNT_ID:-}
