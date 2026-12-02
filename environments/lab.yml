@@ -1,0 +1,8 @@
+# Deployment target. ${NAME} values come from your shell or a local .env file (see .env.example);
+# never commit real workspace or capacity names here.
+workspace: ${FABRIC_WORKSPACE}
+capacity: ${FABRIC_CAPACITY:-}      # only used by `bootstrap` to create the workspace
+spark:
+  size: medium                      # medium: Fabric starter pool (fast start); small: F2-F8 capacities
+feeds:                              # feeds/<name>.yml deployed to this environment
+  - jaffle_orders

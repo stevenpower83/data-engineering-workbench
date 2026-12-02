@@ -1,0 +1,162 @@
+"""Feed metadata: one YAML file per feed, validated before any work starts.
+
+Every field is read by code. `${NAME}` placeholders are resolved from the environment
+so the same feed file works against a mock source and a real one.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from workbench.extract import EXTRACTORS
+
+# ${NAME} is required; ${NAME:-default} falls back to `default` (shell syntax).
+_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+SOURCE_TYPES = tuple(EXTRACTORS)
+FILE_FORMATS = ("parquet", "csv", "json")
+# Bronze strategy names. The registry itself lives in workbench.strategies (Spark side);
+# tests/unit/test_contracts.py fails if the two lists differ.
+STRATEGIES = ("append_batch",)
+
+
+class ConfigError(ValueError):
+    """A feed file is missing a field, has an invalid value or an unresolved placeholder."""
+
+
+@dataclass(frozen=True)
+class SourceConfig:
+    type: str
+    uri: str
+    format: str
+
+
+@dataclass(frozen=True)
+class BronzeConfig:
+    table: str  # schema.table in the bronze lakehouse
+    strategy: str
+    key: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def schema(self) -> str:
+        return self.table.split(".")[0]
+
+
+@dataclass(frozen=True)
+class FeedConfig:
+    name: str
+    system: str  # source system; groups landing folders and bronze schemas
+    source: SourceConfig
+    bronze: BronzeConfig
+
+
+def _strings(node: Any) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            yield from _strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _strings(value)
+
+
+def placeholder_names(text: str) -> set[str]:
+    """Placeholder names used in a YAML document's values (comments are ignored)."""
+    return {m.group(1) for s in _strings(yaml.safe_load(text)) for m in _PLACEHOLDER.finditer(s)}
+
+
+def resolve_placeholders(text: str, env: Mapping[str, str]) -> str:
+    missing = sorted({m.group(1) for m in _PLACEHOLDER.finditer(text) if m.group(1) not in env and m.group(2) is None})
+    if missing:
+        raise ConfigError(f"unresolved placeholders: {', '.join(missing)}")
+    return _PLACEHOLDER.sub(lambda m: env.get(m.group(1), m.group(2) or ""), text)
+
+
+def load_yaml(text: str, env: Mapping[str, str]) -> Any:
+    """Parse YAML, then resolve ${NAME} placeholders in string values only (never in comments)."""
+    raw = yaml.safe_load(text)
+    missing = sorted(
+        {
+            m.group(1)
+            for s in _strings(raw)
+            for m in _PLACEHOLDER.finditer(s)
+            if m.group(1) not in env and m.group(2) is None
+        }
+    )
+    if missing:
+        raise ConfigError(f"unresolved placeholders: {', '.join(missing)}")
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, str):
+            return _PLACEHOLDER.sub(lambda m: env.get(m.group(1), m.group(2) or ""), node)
+        if isinstance(node, Mapping):
+            return {k: resolve(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [resolve(v) for v in node]
+        return node
+
+    return resolve(raw)
+
+
+def _require(mapping: Mapping, key: str, where: str):
+    if not isinstance(mapping, Mapping) or key not in mapping or mapping[key] in (None, ""):
+        raise ConfigError(f"{where}.{key} is required")
+    return mapping[key]
+
+
+def _identifier(value: str, where: str) -> str:
+    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+        raise ConfigError(f"{where} must be a plain identifier, got {value!r}")
+    return value
+
+
+def _choice(value: str, allowed: tuple[str, ...], where: str) -> str:
+    if value not in allowed:
+        raise ConfigError(f"{where} must be one of {allowed}, got {value!r}")
+    return value
+
+
+def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
+    raw = load_yaml(text, os.environ if env is None else env)
+    if not isinstance(raw, Mapping):
+        raise ConfigError("feed file must be a mapping")
+
+    source = _require(raw, "source", "feed")
+    bronze = _require(raw, "bronze", "feed")
+    table = _require(bronze, "table", "bronze")
+    parts = table.split(".") if isinstance(table, str) else []
+    if len(parts) != 2:
+        raise ConfigError(f"bronze.table must be schema.table, got {table!r}")
+    for part in parts:
+        _identifier(part, "bronze.table")
+    key = bronze.get("key") or []
+    if isinstance(key, str):
+        key = [key]
+
+    return FeedConfig(
+        name=_identifier(_require(raw, "name", "feed"), "feed.name"),
+        system=_identifier(_require(raw, "system", "feed"), "feed.system"),
+        source=SourceConfig(
+            type=_choice(_require(source, "type", "source"), SOURCE_TYPES, "source.type"),
+            uri=_require(source, "uri", "source"),
+            format=_choice(_require(source, "format", "source"), FILE_FORMATS, "source.format"),
+        ),
+        bronze=BronzeConfig(
+            table=table,
+            strategy=_choice(_require(bronze, "strategy", "bronze"), STRATEGIES, "bronze.strategy"),
+            key=tuple(_identifier(k, "bronze.key") for k in key),
+        ),
+    )
+
+
+def load_feed(path: str | Path, env: Mapping[str, str] | None = None) -> FeedConfig:
+    return parse_feed(Path(path).read_text(encoding="utf-8"), env)

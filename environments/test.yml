@@ -1,0 +1,7 @@
+# A second, disposable target: used for clean-room deploys from an empty workspace.
+workspace: ${FABRIC_TEST_WORKSPACE}
+capacity: ${FABRIC_CAPACITY:-}
+spark:
+  size: medium
+feeds:
+  - jaffle_orders

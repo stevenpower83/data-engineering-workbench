@@ -1,0 +1,21 @@
+# dbt project for the workbench: silver (staging) and gold (marts) models on Fabric Warehouse.
+# Sources are the bronze Delta tables in the lh_bronze lakehouse, read cross-database
+# from wh_analytics. In dbt Cloud, set the project subdirectory to `dbt`.
+name: workbench
+version: "1.0.0"
+config-version: 2
+
+# dbt Cloud supplies the connection; this name is only used by local dbt Core runs.
+profile: workbench
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  workbench:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

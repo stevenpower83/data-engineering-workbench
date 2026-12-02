@@ -23,6 +23,7 @@ Replay behaviour (first implementation):
 Not handled: concurrent runs of the same feed (no lock), and sources that expose
 neither Content-MD5 nor ETag + Content-Length.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -56,8 +57,7 @@ class LoggedCursor:
         self._cursor = cursor
 
     def execute(self, statement: str, *params):
-        log.debug("SQL> %s%s", " ".join(statement.split()),
-                  f"   params={list(params)}" if params else "")
+        log.debug("SQL> %s%s", " ".join(statement.split()), f"   params={list(params)}" if params else "")
         started = time.perf_counter()
         self._cursor.execute(statement, *params)
         log.debug("     done in %.2fs", time.perf_counter() - started)
@@ -115,8 +115,7 @@ def connect() -> mssql_python.Connection:
     server = os.environ["FABRIC_SQL_ENDPOINT"]
     database = os.environ["FABRIC_WAREHOUSE"]
     return mssql_python.connect(
-        f"Server={server};Database={database};"
-        "Authentication=ActiveDirectoryDefault;Encrypt=yes",
+        f"Server={server};Database={database};Authentication=ActiveDirectoryDefault;Encrypt=yes",
         autocommit=True,  # transactions below are explicit
     )
 
@@ -154,18 +153,24 @@ CREATE TABLE {load} (
 
 def evidence(cur, raw: str, key: str, batch_id: str) -> dict:
     k = quote_identifier(key)
-    cur.execute(f"""
+    cur.execute(
+        f"""
 SELECT
   (SELECT COUNT_BIG(*) FROM {raw} WHERE [_batch_id] = ?) AS batch_rows,
   COUNT_BIG(*) AS total_rows,
   COUNT_BIG(DISTINCT {k}) AS distinct_keys,
   SUM(CASE WHEN {k} IS NULL THEN 1 ELSE 0 END) AS null_keys,
   COUNT_BIG(DISTINCT [_batch_id]) AS batches
-FROM {raw}""", batch_id)
+FROM {raw}""",
+        batch_id,
+    )
     row = cur.fetchone()
     return {
-        "batch_rows": row[0], "total_rows": row[1], "distinct_keys": row[2],
-        "null_keys": row[3] or 0, "batches_in_table": row[4],
+        "batch_rows": row[0],
+        "total_rows": row[1],
+        "distinct_keys": row[2],
+        "null_keys": row[3] or 0,
+        "batches_in_table": row[4],
     }
 
 
@@ -181,11 +186,15 @@ def run(feed_path: Path) -> dict:
     log.info("1/6 feed %r: %s -> %s", name, uri, target["table"])
     fingerprint = source_fingerprint(uri)
     batch_id = hashlib.sha256(f"{name}|{uri}|{fingerprint}".encode()).hexdigest()[:16]
-    log.info("2/6 source fingerprint %s (HTTP HEAD, file not downloaded) -> batch_id %s",
-             fingerprint, batch_id)
+    log.info("2/6 source fingerprint %s (HTTP HEAD, file not downloaded) -> batch_id %s", fingerprint, batch_id)
     now = lambda: datetime.now(timezone.utc).replace(tzinfo=None)  # noqa: E731
-    result = {"feed": name, "batch_id": batch_id, "source_uri": uri,
-              "source_fingerprint": fingerprint, "target_table": target["table"]}
+    result = {
+        "feed": name,
+        "batch_id": batch_id,
+        "source_uri": uri,
+        "source_fingerprint": fingerprint,
+        "target_table": target["table"],
+    }
 
     with connect() as conn:
         cur = LoggedCursor(conn.cursor())
@@ -206,35 +215,50 @@ def run(feed_path: Path) -> dict:
             cur.execute(
                 f"INSERT INTO {LOG_TABLE} (batch_id, feed, source_uri, source_fingerprint,"
                 " target_table, status, attempts, started_at) VALUES (?, ?, ?, ?, ?, 'started', 1, ?)",
-                batch_id, name, uri, fingerprint, target["table"], now())
+                batch_id,
+                name,
+                uri,
+                fingerprint,
+                target["table"],
+                now(),
+            )
             result["outcome"] = "loaded: new batch"
         else:
             cur.execute(
                 f"UPDATE {LOG_TABLE} SET status = 'started', attempts = attempts + 1,"
-                " started_at = ?, finished_at = NULL WHERE batch_id = ?", now(), batch_id)
+                " started_at = ?, finished_at = NULL WHERE batch_id = ?",
+                now(),
+                batch_id,
+            )
             result["outcome"] = f"recovered: previous attempt ended as {status!r}"
 
         # Fabric reads the file directly into the transient load table.
         log.info("5/6 %s; Fabric reading the file with COPY INTO", result["outcome"])
         cur.execute(f"TRUNCATE TABLE {load}")
         cur.execute(
-            f"COPY INTO {load} FROM {sql_literal(uri)} "
-            f"WITH (FILE_TYPE = {sql_literal(FILE_TYPES[source['format']])})")
+            f"COPY INTO {load} FROM {sql_literal(uri)} WITH (FILE_TYPE = {sql_literal(FILE_TYPES[source['format']])})"
+        )
         cur.execute(f"SELECT COUNT_BIG(*) FROM {load}")
         file_rows = cur.fetchone()[0]
 
         # Replace this batch's rows and mark it succeeded in one transaction.
-        log.info("6/6 file had %s rows; replacing batch rows and marking succeeded in one "
-                 "transaction", file_rows)
+        log.info("6/6 file had %s rows; replacing batch rows and marking succeeded in one transaction", file_rows)
         cur.execute("BEGIN TRANSACTION")
         try:
             cur.execute(f"DELETE FROM {raw} WHERE [_batch_id] = ?", batch_id)
             cur.execute(
                 f"INSERT INTO {raw} ({column_list}, [_batch_id], [_source_uri], [_loaded_at]) "
-                f"SELECT {column_list}, ?, ?, ? FROM {load}", batch_id, uri, now())
+                f"SELECT {column_list}, ?, ?, ? FROM {load}",
+                batch_id,
+                uri,
+                now(),
+            )
             cur.execute(
-                f"UPDATE {LOG_TABLE} SET status = 'succeeded', rows_loaded = ?, finished_at = ?"
-                " WHERE batch_id = ?", file_rows, now(), batch_id)
+                f"UPDATE {LOG_TABLE} SET status = 'succeeded', rows_loaded = ?, finished_at = ? WHERE batch_id = ?",
+                file_rows,
+                now(),
+                batch_id,
+            )
             cur.execute("COMMIT TRANSACTION")
         except Exception:
             cur.execute("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
@@ -243,19 +267,26 @@ def run(feed_path: Path) -> dict:
         result["file_rows"] = file_rows
         result.update(evidence(cur, raw, target["key"], batch_id))
         if result["batch_rows"] != file_rows:
-            raise RuntimeError(f"verification failed: file had {file_rows} rows, "
-                               f"batch has {result['batch_rows']}")
+            raise RuntimeError(f"verification failed: file had {file_rows} rows, batch has {result['batch_rows']}")
         return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("feed", type=Path, help="path to a feed YAML file")
-    parser.add_argument("-v", "--verbose", action="store_true",
-                        help="also log every SQL statement sent to Fabric, with timings")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="also log every SQL statement sent to Fabric, with timings",
+    )
     args = parser.parse_args()
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(message)s", datefmt="%H:%M:%S", stream=sys.stderr)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(message)s",
+        datefmt="%H:%M:%S",
+        stream=sys.stderr,
+    )
     for noisy in ("azure", "urllib3"):  # credential-chain probing, not our process
         logging.getLogger(noisy).setLevel(logging.WARNING)
     print(json.dumps(run(args.feed), indent=2, default=str))
