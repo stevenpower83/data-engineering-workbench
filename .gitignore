@@ -225,3 +225,7 @@ __marimo__/
 # dbt (target/ is already ignored above)
 dbt_packages/
 logs/
+
+# build outputs and deploy staging
+dist/
+fabric/env_workbench.Environment/Libraries/

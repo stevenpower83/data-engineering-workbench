@@ -1,0 +1,11 @@
+{
+    "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+    "metadata": {
+        "type": "Environment",
+        "displayName": "env_workbench"
+    },
+    "config": {
+        "version": "2.0",
+        "logicalId": "34e5486d-e19a-4bde-a0f7-ae53b2d1b3a8"
+    }
+}

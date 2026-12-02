@@ -1,0 +1,14 @@
+# Jaffle Shop orders: a single Parquet file published over HTTPS (dbt Labs' public sample),
+# standing in for a file dropped by an upstream system. Every field is read by code.
+name: jaffle_orders
+system: jaffle                      # landing folder and bronze schema grouping
+
+source:
+  type: http_file                   # -> workbench.extract.HttpFileExtractor
+  uri: https://dbtlabsynapsedatalake.blob.core.windows.net/dbt-quickstart-public/jaffle_shop_orders.parquet
+  format: parquet                   # Spark reader for the landed file
+
+bronze:
+  table: jaffle.orders              # lh_bronze schema.table
+  strategy: append_batch            # -> workbench.strategies.AppendBatch
+  key: [ID]                         # business key, used for load evidence
