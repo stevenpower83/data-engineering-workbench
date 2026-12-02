@@ -6,6 +6,7 @@
 They're separate so the orchestrator shows each step's duration and failure point, and so
 a failed bronze load can be rerun without touching the source again.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ from pathlib import PurePosixPath
 from workbench import control
 from workbench.audit import BATCH_ID, add_audit_columns
 from workbench.config import FeedConfig, SourceConfig
-from workbench.extract import HttpFileExtractor
+from workbench.extract import EXTRACTORS, HttpFileExtractor
 from workbench.identity import batch_id as make_batch_id
 from workbench.landing import MANIFEST_NAME, LandingZone, Manifest
 from workbench.strategies import strategy_for
@@ -25,10 +26,11 @@ from workbench.strategies import strategy_for
 log = logging.getLogger("workbench")
 
 
-def extractor_for(source: SourceConfig):
-    if source.type == "http_file":
-        return HttpFileExtractor(source.uri)
-    raise ValueError(f"no extractor for source type {source.type!r}")
+def extractor_for(source: SourceConfig) -> HttpFileExtractor:
+    try:
+        return EXTRACTORS[source.type](source.uri)
+    except KeyError:
+        raise ValueError(f"no extractor for source type {source.type!r}") from None
 
 
 def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str) -> dict:
@@ -39,8 +41,13 @@ def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str)
     fingerprint = extractor.fingerprint()
     bid = make_batch_id(feed.name, feed.source.uri, fingerprint)
     log.info("feed %s: fingerprint %s -> batch %s", feed.name, fingerprint, bid)
-    result = {"feed": feed.name, "batch_id": bid, "source_uri": feed.source.uri,
-              "source_fingerprint": fingerprint, "pipeline_run_id": pipeline_run_id}
+    result = {
+        "feed": feed.name,
+        "batch_id": bid,
+        "source_uri": feed.source.uri,
+        "source_fingerprint": fingerprint,
+        "pipeline_run_id": pipeline_run_id,
+    }
 
     existing = registry.get(bid)
     if existing and existing.status == control.SUCCEEDED:
@@ -48,21 +55,42 @@ def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str)
         return {**result, "outcome": "skipped", "landing_folder": existing.landing_folder}
 
     now = datetime.now(timezone.utc)
-    folder = (existing.landing_folder if existing and existing.landing_folder
-              else zone.batch_folder(feed.system, feed.name, bid, now.date()))
-    registry.start(batch_id=bid, feed=feed.name, system=feed.system, source_uri=feed.source.uri,
-                   source_fingerprint=fingerprint, landing_folder=folder,
-                   bronze_table=feed.bronze.table, pipeline_run_id=pipeline_run_id)
+    folder = (
+        existing.landing_folder
+        if existing and existing.landing_folder
+        else zone.batch_folder(feed.system, feed.name, bid, now.date())
+    )
+    registry.start(
+        batch_id=bid,
+        feed=feed.name,
+        system=feed.system,
+        source_uri=feed.source.uri,
+        source_fingerprint=fingerprint,
+        landing_folder=folder,
+        bronze_table=feed.bronze.table,
+        pipeline_run_id=pipeline_run_id,
+    )
     try:
         if zone.local_path(f"{folder}/{MANIFEST_NAME}").exists():
             log.info("batch %s already landed in %s (manifest present); reusing", bid, folder)
             outcome = "resumed"
         else:
             landed = extractor.land(zone.local_path(folder))
-            zone.write_manifest(folder, Manifest(
-                feed=feed.name, system=feed.system, batch_id=bid, source_uri=feed.source.uri,
-                source_fingerprint=fingerprint, file_name=landed.file_name, bytes=landed.bytes,
-                md5=landed.md5, landed_at=now.isoformat(), pipeline_run_id=pipeline_run_id))
+            zone.write_manifest(
+                folder,
+                Manifest(
+                    feed=feed.name,
+                    system=feed.system,
+                    batch_id=bid,
+                    source_uri=feed.source.uri,
+                    source_fingerprint=fingerprint,
+                    file_name=landed.file_name,
+                    bytes=landed.bytes,
+                    md5=landed.md5,
+                    landed_at=now.isoformat(),
+                    pipeline_run_id=pipeline_run_id,
+                ),
+            )
             log.info("landed batch %s to %s", bid, folder)
             outcome = "landed"
         registry.mark(bid, control.LANDED, pipeline_run_id=pipeline_run_id)
@@ -72,8 +100,7 @@ def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str)
     return {**result, "outcome": outcome, "landing_folder": folder}
 
 
-def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str,
-                pipeline_run_id: str) -> dict:
+def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipeline_run_id: str) -> dict:
     registry = control.BatchRegistry(spark)
     record = registry.get(batch_id)
     if record is None or not record.landing_folder:
@@ -82,8 +109,7 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str,
         log.info("batch %s already succeeded; nothing to load", batch_id)
         return {"feed": feed.name, "batch_id": batch_id, "outcome": "skipped"}
 
-    manifest = json.loads(zone.local_path(f"{record.landing_folder}/{MANIFEST_NAME}")
-                          .read_text(encoding="utf-8"))
+    manifest = json.loads(zone.local_path(f"{record.landing_folder}/{MANIFEST_NAME}").read_text(encoding="utf-8"))
     registry.mark(batch_id, control.LOADING, pipeline_run_id=pipeline_run_id)
     try:
         path = str(PurePosixPath(record.landing_folder, manifest["file_name"]))
@@ -95,16 +121,23 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str,
         outcome = strategy_for(feed.bronze.strategy).write(spark, df, feed.bronze.table, batch_id)
         evidence = bronze_evidence(spark, feed, batch_id)
         if evidence["rows_in_batch"] != source_rows:
-            raise RuntimeError(f"verification failed: landed file has {source_rows} rows, "
-                               f"bronze batch has {evidence['rows_in_batch']}")
+            raise RuntimeError(
+                f"verification failed: landed file has {source_rows} rows, bronze batch has {evidence['rows_in_batch']}"
+            )
         registry.mark(batch_id, control.SUCCEEDED, rows_loaded=source_rows)
     except Exception as exc:
         registry.mark(batch_id, control.FAILED, error=f"bronze: {exc}")
         raise
     log.info("batch %s loaded to %s: %s rows", batch_id, feed.bronze.table, source_rows)
-    return {"feed": feed.name, "batch_id": batch_id, "outcome": "loaded",
-            "bronze_table": feed.bronze.table, "source_rows": source_rows,
-            **asdict(outcome), **evidence}
+    return {
+        "feed": feed.name,
+        "batch_id": batch_id,
+        "outcome": "loaded",
+        "bronze_table": feed.bronze.table,
+        "source_rows": source_rows,
+        **asdict(outcome),
+        **evidence,
+    }
 
 
 def bronze_evidence(spark, feed: FeedConfig, batch_id: str) -> dict:
@@ -121,7 +154,6 @@ def bronze_evidence(spark, feed: FeedConfig, batch_id: str) -> dict:
     ]
     if feed.bronze.key:
         key = F.col(feed.bronze.key[0])
-        aggregates += [F.countDistinct(key).alias("distinct_keys"),
-                       count_if(key.isNull()).alias("null_keys")]
+        aggregates += [F.countDistinct(key).alias("distinct_keys"), count_if(key.isNull()).alias("null_keys")]
     row = spark.table(feed.bronze.table).agg(*aggregates).collect()[0].asDict()
     return {k: (int(v) if v is not None else 0) for k, v in row.items()}

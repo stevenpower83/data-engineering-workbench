@@ -3,21 +3,28 @@
 Every field is read by code. `${NAME}` placeholders are resolved from the environment
 so the same feed file works against a mock source and a real one.
 """
+
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+from workbench.extract import EXTRACTORS
+
+# ${NAME} is required; ${NAME:-default} falls back to `default` (shell syntax).
+_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-SOURCE_TYPES = ("http_file",)
+SOURCE_TYPES = tuple(EXTRACTORS)
 FILE_FORMATS = ("parquet", "csv", "json")
+# Bronze strategy names. The registry itself lives in workbench.strategies (Spark side);
+# tests/unit/test_contracts.py fails if the two lists differ.
 STRATEGIES = ("append_batch",)
 
 
@@ -34,7 +41,7 @@ class SourceConfig:
 
 @dataclass(frozen=True)
 class BronzeConfig:
-    table: str                      # schema.table in the bronze lakehouse
+    table: str  # schema.table in the bronze lakehouse
     strategy: str
     key: tuple[str, ...] = field(default_factory=tuple)
 
@@ -46,16 +53,58 @@ class BronzeConfig:
 @dataclass(frozen=True)
 class FeedConfig:
     name: str
-    system: str                     # source system; groups landing folders and bronze schemas
+    system: str  # source system; groups landing folders and bronze schemas
     source: SourceConfig
     bronze: BronzeConfig
 
 
+def _strings(node: Any) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            yield from _strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _strings(value)
+
+
+def placeholder_names(text: str) -> set[str]:
+    """Placeholder names used in a YAML document's values (comments are ignored)."""
+    return {m.group(1) for s in _strings(yaml.safe_load(text)) for m in _PLACEHOLDER.finditer(s)}
+
+
 def resolve_placeholders(text: str, env: Mapping[str, str]) -> str:
-    missing = sorted({m for m in _PLACEHOLDER.findall(text) if m not in env})
+    missing = sorted({m.group(1) for m in _PLACEHOLDER.finditer(text) if m.group(1) not in env and m.group(2) is None})
     if missing:
         raise ConfigError(f"unresolved placeholders: {', '.join(missing)}")
-    return _PLACEHOLDER.sub(lambda m: env[m.group(1)], text)
+    return _PLACEHOLDER.sub(lambda m: env.get(m.group(1), m.group(2) or ""), text)
+
+
+def load_yaml(text: str, env: Mapping[str, str]) -> Any:
+    """Parse YAML, then resolve ${NAME} placeholders in string values only (never in comments)."""
+    raw = yaml.safe_load(text)
+    missing = sorted(
+        {
+            m.group(1)
+            for s in _strings(raw)
+            for m in _PLACEHOLDER.finditer(s)
+            if m.group(1) not in env and m.group(2) is None
+        }
+    )
+    if missing:
+        raise ConfigError(f"unresolved placeholders: {', '.join(missing)}")
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, str):
+            return _PLACEHOLDER.sub(lambda m: env.get(m.group(1), m.group(2) or ""), node)
+        if isinstance(node, Mapping):
+            return {k: resolve(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [resolve(v) for v in node]
+        return node
+
+    return resolve(raw)
 
 
 def _require(mapping: Mapping, key: str, where: str):
@@ -77,7 +126,7 @@ def _choice(value: str, allowed: tuple[str, ...], where: str) -> str:
 
 
 def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
-    raw = yaml.safe_load(resolve_placeholders(text, os.environ if env is None else env))
+    raw = load_yaml(text, os.environ if env is None else env)
     if not isinstance(raw, Mapping):
         raise ConfigError("feed file must be a mapping")
 

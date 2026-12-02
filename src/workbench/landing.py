@@ -8,6 +8,7 @@ Paths are kept relative to the lakehouse root ("Files/..."), which Spark resolve
 the notebook's default lakehouse; `LandingZone.local_path` maps them to the local mount for
 plain-Python file I/O.
 """
+
 from __future__ import annotations
 
 import json
@@ -37,12 +38,13 @@ class Manifest:
 
 @dataclass(frozen=True)
 class LandingZone:
-    local_root: Path                 # e.g. /lakehouse/default in a Fabric notebook
+    local_root: Path  # e.g. /lakehouse/default in a Fabric notebook
     prefix: str = "Files/landing"
 
     def batch_folder(self, system: str, feed: str, batch_id: str, ingest_date: date) -> str:
-        return str(PurePosixPath(self.prefix, system, feed,
-                                 f"ingest_date={ingest_date.isoformat()}", f"batch_id={batch_id}"))
+        return str(
+            PurePosixPath(self.prefix, system, feed, f"ingest_date={ingest_date.isoformat()}", f"batch_id={batch_id}")
+        )
 
     def local_path(self, relative: str) -> Path:
         return Path(self.local_root, *PurePosixPath(relative).parts)

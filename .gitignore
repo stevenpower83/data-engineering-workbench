@@ -228,4 +228,4 @@ logs/
 
 # build outputs and deploy staging
 dist/
-fabric/env_workbench.Environment/Libraries/
+build/

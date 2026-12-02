@@ -35,9 +35,18 @@ def test_landing_layout_and_manifest(tmp_path):
     zone = LandingZone(local_root=tmp_path)
     folder = zone.batch_folder("shop", "orders", "abc123", date(2026, 12, 2))
     assert folder == "Files/landing/shop/orders/ingest_date=2026-12-02/batch_id=abc123"
-    manifest = Manifest(feed="orders", system="shop", batch_id="abc123", source_uri="https://x",
-                        source_fingerprint="md5:aa", file_name="o.parquet", bytes=3, md5="aa",
-                        landed_at="2026-12-02T00:00:00+00:00", pipeline_run_id="run-1")
+    manifest = Manifest(
+        feed="orders",
+        system="shop",
+        batch_id="abc123",
+        source_uri="https://x",
+        source_fingerprint="md5:aa",
+        file_name="o.parquet",
+        bytes=3,
+        md5="aa",
+        landed_at="2026-12-02T00:00:00+00:00",
+        pipeline_run_id="run-1",
+    )
     relative = zone.write_manifest(folder, manifest)
     written = json.loads(zone.local_path(relative).read_text())
     assert written["batch_id"] == "abc123" and written["pipeline_run_id"] == "run-1"

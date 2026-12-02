@@ -33,13 +33,16 @@ def test_missing_placeholder_is_an_error():
         parse_feed(VALID, env={})
 
 
-@pytest.mark.parametrize("bad, message", [
-    (VALID.replace("shop.orders", "orders"), "schema.table"),
-    (VALID.replace("append_batch", "teleport"), "bronze.strategy"),
-    (VALID.replace("parquet", "xlsx"), "source.format"),
-    (VALID.replace("name: orders", "name: or-ders"), "feed.name"),
-    (VALID.replace("system: shop\n", ""), "feed.system"),
-])
+@pytest.mark.parametrize(
+    "bad, message",
+    [
+        (VALID.replace("shop.orders", "orders"), "schema.table"),
+        (VALID.replace("append_batch", "teleport"), "bronze.strategy"),
+        (VALID.replace("parquet", "xlsx"), "source.format"),
+        (VALID.replace("name: orders", "name: or-ders"), "feed.name"),
+        (VALID.replace("system: shop\n", ""), "feed.system"),
+    ],
+)
 def test_invalid_feeds_are_rejected(bad, message):
     with pytest.raises(ConfigError, match=message):
         parse_feed(bad, env={"SRC_URI": "https://example.test/o.parquet"})

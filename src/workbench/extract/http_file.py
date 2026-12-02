@@ -1,4 +1,5 @@
 """Extractor for a file published at an HTTP(S) URL (object storage, file shares behind HTTP)."""
+
 from __future__ import annotations
 
 import base64
@@ -28,6 +29,13 @@ class LandedFile:
 
 
 class HttpFileExtractor:
+    """A single file served over HTTP(S), such as a blob in object storage or a published export.
+
+    Identifies content from response headers (Content-MD5, else ETag + Content-Length) without
+    downloading it, and lands it with an integrity check against those headers.
+    Feed config: `source.type: http_file`, `source.uri`, `source.format`.
+    """
+
     def __init__(self, uri: str, timeout: int = 60):
         if urlparse(uri).scheme not in ("http", "https"):
             raise ValueError(f"not an http(s) uri: {uri!r}")
@@ -49,8 +57,7 @@ class HttpFileExtractor:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / self.file_name
         digest, size = hashlib.md5(), 0
-        with urllib.request.urlopen(self.uri, timeout=self.timeout) as response, \
-                open(target, "wb") as out:
+        with urllib.request.urlopen(self.uri, timeout=self.timeout) as response, open(target, "wb") as out:
             expected_md5 = response.headers.get("Content-MD5")
             expected_len = response.headers.get("Content-Length")
             while chunk := response.read(_CHUNK):

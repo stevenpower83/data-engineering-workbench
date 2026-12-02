@@ -2,6 +2,7 @@
 
 Run in an environment without pyspark: importing every module must succeed.
 """
+
 import ast
 import importlib
 import pkgutil
@@ -9,8 +10,14 @@ from pathlib import Path
 
 import workbench
 
-PURE = {"workbench.config", "workbench.identity", "workbench.landing",
-        "workbench.extract", "workbench.extract.http_file", "workbench.schema"}
+PURE = {
+    "workbench.config",
+    "workbench.identity",
+    "workbench.landing",
+    "workbench.extract",
+    "workbench.extract.http_file",
+    "workbench.schema",
+}
 
 
 def _modules():
@@ -27,8 +34,13 @@ def test_no_top_level_pyspark_imports():
     for path in root.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:  # top level only
-            names = ([a.name for a in node.names] if isinstance(node, ast.Import)
-                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            names = (
+                [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else []
+            )
             assert not any(n.startswith("pyspark") for n in names), f"top-level pyspark import in {path}"
 
 

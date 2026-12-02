@@ -2,6 +2,7 @@
 
 They answer: which batch, which landed file, when, and which platform run loaded this row.
 """
+
 from __future__ import annotations
 
 BATCH_ID = "_batch_id"

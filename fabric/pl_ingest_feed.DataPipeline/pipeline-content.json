@@ -1,6 +1,6 @@
 {
     "properties": {
-        "description": "Ingest one feed into bronze: land the source batch, then load it to Delta. Driven by feed metadata (Files/config/feeds/<feed>.yml).",
+        "description": "Ingest one feed into bronze: land the source batch, then load it to Delta. Driven by feed metadata in lh_bronze Files/config/feeds/<feed>.yml.",
         "concurrency": 1,
         "parameters": {
             "feed": {
@@ -16,7 +16,7 @@
                 "description": "Source -> landing. Skips content that is already loaded.",
                 "policy": {
                     "timeout": "0.00:30:00",
-                    "retry": 1,
+                    "retry": 2,
                     "retryIntervalInSeconds": 60,
                     "secureOutput": false,
                     "secureInput": false
@@ -24,6 +24,7 @@
                 "typeProperties": {
                     "notebookId": "cfb8ea7f-9311-4d4f-9a14-db3110854d70",
                     "workspaceId": "00000000-0000-0000-0000-000000000000",
+                    "sessionTag": "workbench_ingest",
                     "parameters": {
                         "feed": {
                             "value": {
@@ -66,7 +67,7 @@
                             "description": "Landing -> bronze Delta, idempotent per batch.",
                             "policy": {
                                 "timeout": "0.01:00:00",
-                                "retry": 1,
+                                "retry": 2,
                                 "retryIntervalInSeconds": 60,
                                 "secureOutput": false,
                                 "secureInput": false
@@ -74,6 +75,7 @@
                             "typeProperties": {
                                 "notebookId": "5224309b-5659-49cd-81a6-188e79673f57",
                                 "workspaceId": "00000000-0000-0000-0000-000000000000",
+                                "sessionTag": "workbench_ingest",
                                 "parameters": {
                                     "feed": {
                                         "value": {

@@ -3,6 +3,7 @@
 This is what distinguishes "the same file submitted twice" from "a genuinely new batch".
 A non-empty target table proves nothing about a particular file; the batch id does.
 """
+
 from __future__ import annotations
 
 import base64

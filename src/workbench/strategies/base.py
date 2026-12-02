@@ -1,4 +1,5 @@
 """Contract shared by bronze load strategies."""
+
 from __future__ import annotations
 
 import re

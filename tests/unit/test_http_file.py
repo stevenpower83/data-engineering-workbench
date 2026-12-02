@@ -1,4 +1,5 @@
 """HttpFileExtractor against a real local HTTP server (no mocks of urllib)."""
+
 import base64
 import hashlib
 import threading

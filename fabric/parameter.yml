@@ -1,12 +1,14 @@
-# fabric-cicd parameterisation: item definitions in this repo carry placeholders, never
-# tenant-specific IDs. Values are resolved against the target workspace at deploy time.
+# fabric-cicd parameterisation. Item definitions carry placeholders, never tenant-specific IDs;
+# they're resolved against the target workspace at deploy time. `deploy` renders this file with
+# __ENVIRONMENT__ replaced by the target environment name (for example LAB), so one file serves
+# every environment in environments/.
 find_replace:
   - find_value: "__WORKSPACE_ID__"
     replace_value:
-      LAB: "$workspace.$id"
+      __ENVIRONMENT__: "$workspace.$id"
   - find_value: "__LH_BRONZE_ID__"
     replace_value:
-      LAB: "$items.Lakehouse.lh_bronze.$id"
+      __ENVIRONMENT__: "$items.Lakehouse.lh_bronze.$id"
   - find_value: "__ENV_WORKBENCH_ID__"
     replace_value:
-      LAB: "$items.Environment.env_workbench.$id"
+      __ENVIRONMENT__: "$items.Environment.env_workbench.$id"
