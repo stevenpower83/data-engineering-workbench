@@ -98,7 +98,7 @@ LOAD = notebook(
 
 
 TRANSFORM = notebook(
-    "Transform (dbt)",
+    "Transform dbt",
     "Hands over to dbt after a new batch reaches bronze: refreshes the lh_bronze SQL endpoint so dbt\n"
     "sees the new rows, then runs this environment's dbt Cloud job and waits for it. The job id and the\n"
     "Key Vault holding the dbt token come from `Files/config/platform.yml`. A failed dbt run fails this\n"
@@ -197,7 +197,7 @@ PIPELINE = {
                         ),
                         # No retry: a failed dbt run (e.g. a failing test) needs a fix, not a rerun.
                         notebook_activity(
-                            "Transform (dbt)",
+                            "Transform dbt",
                             "nb_transform_dbt.Notebook",
                             "Refresh the SQL endpoint, then run the dbt job (build and test).",
                             {

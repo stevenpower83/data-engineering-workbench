@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from deploy.settings import FABRIC, REPO, SPARK_RUNTIME, SPARK_SIZES, Environment
+from deploy.settings import FABRIC, REPO, SPARK_RUNTIME, SPARK_SIZES, Alert, Environment
 from deploy.validate import item_folders
 
 ENVIRONMENT_ITEM = "env_workbench.Environment"
@@ -52,6 +52,38 @@ def spark_compute(size: str) -> str:
     )
 
 
+def alert_activities(alert: Alert) -> list[dict]:
+    """Email on failure, then fail the run.
+
+    Fabric reports a run as Succeeded when a failure path handles the error, so the run would look
+    green after the email went out. `Fail run` keeps it Failed, whether or not the email was sent.
+    """
+    return [
+        {
+            "name": "Alert on failure",
+            "type": "Office365Email",
+            "dependsOn": [{"activity": "Each feed", "dependencyConditions": ["Failed"]}],
+            "policy": {"timeout": "0.00:10:00", "retry": 1, "retryIntervalInSeconds": 30},
+            "typeProperties": {
+                "to": ";".join(alert.emails),
+                "subject": "Workbench run failed",
+                "body": "<p>pl_run_feeds failed. Run ID: @{pipeline().RunId}</p>"
+                "<p>Check: <code>python -m deploy status --scheduled</code></p>",
+            },
+            "externalReferences": {"connection": alert.outlook_connection},
+        },
+        {
+            "name": "Fail run",
+            "type": "Fail",
+            "dependsOn": [{"activity": "Alert on failure", "dependencyConditions": ["Completed"]}],
+            "typeProperties": {
+                "message": "One or more feeds failed; see the Ingest feed runs.",
+                "errorCode": "FeedsFailed",
+            },
+        },
+    ]
+
+
 def build_wheel(out_dir: Path) -> Path:
     shutil.rmtree(out_dir, ignore_errors=True)
     subprocess.run(
@@ -81,6 +113,8 @@ def render(env: Environment) -> Build:
     run_feeds = fabric / "pl_run_feeds.DataPipeline" / "pipeline-content.json"
     content = json.loads(run_feeds.read_text(encoding="utf-8"))
     content["properties"]["parameters"]["feeds"]["defaultValue"] = list(env.schedule.feeds if env.schedule else ())
+    if env.alert:
+        content["properties"]["activities"] += alert_activities(env.alert)
     run_feeds.write_text(json.dumps(content, indent=4) + "\n", encoding="utf-8")
 
     settings = fabric / ENVIRONMENT_ITEM / "Setting"

@@ -1,6 +1,6 @@
 """Trigger a dbt Cloud job and wait for its result (dbt Cloud Administrative API v2).
 
-Used by the pipeline's "Transform (dbt)" step: ingestion hands over to dbt, and the
+Used by the pipeline's "Transform dbt" step: ingestion hands over to dbt, and the
 run's outcome (and failing step) flows back into the pipeline run's evidence.
 """
 
