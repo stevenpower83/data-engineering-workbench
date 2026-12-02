@@ -70,6 +70,28 @@ session (`sessionTag`, plus high concurrency for pipeline notebooks). The ingest
 transient errors; the dbt step doesn't. The pipeline runs one at a time. The notebooks return JSON evidence, which appears in the Monitor
 hub and in `python -m deploy run`.
 
+```mermaid
+sequenceDiagram
+    participant P as pl_ingest_feed
+    participant L as Land batch
+    participant B as Load bronze
+    participant T as Transform (dbt)
+    participant D as dbt Cloud
+    P->>L: feed, run id
+    L->>L: fingerprint source (no download)
+    alt new or unfinished batch
+        L->>L: land file + manifest, verify MD5
+        P->>B: batch id (same Spark session)
+        B->>B: audit columns, Delta write for this batch only, verify counts
+        P->>T: batch id
+        T->>T: refresh lakehouse SQL endpoint
+        T->>D: run production job, wait
+        D-->>T: build and test result
+    else already loaded
+        L-->>P: skipped
+    end
+```
+
 ## Influences
 
 The design draws on established metadata-driven frameworks: strategy classes selected by
