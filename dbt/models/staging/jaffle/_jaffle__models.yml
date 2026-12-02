@@ -1,0 +1,11 @@
+version: 2
+
+models:
+  - name: stg_jaffle__orders
+    description: One row per order, as of its latest delivery from bronze.
+    columns:
+      - name: order_id
+        description: Primary key. Grain of the model.
+        data_tests:
+          - unique
+          - not_null
