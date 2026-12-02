@@ -16,6 +16,7 @@ COMMANDS = {
     "bootstrap": (commands.cmd_bootstrap, "create the workspace if missing and apply workspace settings"),
     "deploy": (commands.cmd_deploy, "build the library, publish Fabric items and upload feed metadata"),
     "run": (commands.cmd_run, "run pl_ingest_feed for a feed and print the evidence"),
+    "status": (commands.cmd_status, "show recent pipeline runs with activities and evidence (read-only)"),
 }
 
 
@@ -26,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=help_text, description=help_text)
         if name != "validate":
             p.add_argument("--env", default="lab", help="environment file in environments/ (default: lab)")
+        if name == "status":
+            p.add_argument("--last", type=int, default=3, help="number of recent runs (default: 3)")
         if name == "run":
             p.add_argument("--feed", required=True, help="feed name (a file in feeds/)")
             p.add_argument(

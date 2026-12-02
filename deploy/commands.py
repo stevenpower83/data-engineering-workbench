@@ -228,37 +228,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Running {PIPELINE} for feed '{args.feed}' in '{env.workspace}' ...")
-    started = datetime.now(timezone.utc)
     job = client.run_pipeline(workspace_id, pipeline_id, {"feed": args.feed})
-    print(f"  pipeline {job['status']} ({job.get('startTimeUtc')} -> {job.get('endTimeUtc')})")
-    window = (
-        (started - timedelta(hours=1)).isoformat(),
-        (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
-    )
-    outcome = None
-    for activity in client.activity_runs(workspace_id, job["id"], *window):
-        seconds = (activity.get("durationInMs") or 0) / 1000
-        print(f"  - {activity['activityName']:<18} {activity['status']:<10} {seconds:6.0f}s")
-        exit_value = ((activity.get("output") or {}).get("result") or {}).get("exitValue")
-        if exit_value and activity["status"] == "Succeeded":
-            result = json.loads(exit_value)
-            outcome = result.get("outcome", outcome)
-            shown = {
-                k: result[k]
-                for k in (
-                    "batch_id",
-                    "outcome",
-                    "rows_in_batch",
-                    "total_rows",
-                    "distinct_keys",
-                    "null_keys",
-                    "batches",
-                )
-                if k in result
-            }
-            print(f"      {json.dumps(shown)}")
-        if activity["status"] == "Failed":
-            print(f"      {(activity.get('error') or {}).get('message', '')[:400]}")
+    outcome = _print_run(client, workspace_id, job)
     if job["status"] != "Completed":
         print(f"run failed: {(job.get('failureReason') or {}).get('message', '')[:400]}")
         return 1
@@ -266,4 +237,42 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"expected outcome '{args.expect}', got '{outcome}'")
         return 1
     print(f"run outcome: {outcome}")
+    return 0
+
+
+EVIDENCE_KEYS = ("batch_id", "outcome", "rows_in_batch", "total_rows", "distinct_keys", "null_keys", "batches")
+
+
+def _print_run(client: FabricClient, workspace_id: str, job: dict) -> str | None:
+    """Print a pipeline run's activities and the evidence each notebook returned; return the outcome."""
+    print(f"  run {job['status']:<10} {job.get('startTimeUtc', '')[:19]} -> {(job.get('endTimeUtc') or '')[:19]}")
+    now = datetime.now(timezone.utc)
+    window = ((now - timedelta(days=7)).isoformat(), (now + timedelta(hours=1)).isoformat())
+    outcome = None
+    for activity in client.activity_runs(workspace_id, job["id"], *window):
+        seconds = (activity.get("durationInMs") or 0) / 1000
+        print(f"    - {activity['activityName']:<18} {activity['status']:<10} {seconds:6.0f}s")
+        exit_value = ((activity.get("output") or {}).get("result") or {}).get("exitValue")
+        if exit_value and activity["status"] == "Succeeded":
+            result = json.loads(exit_value)
+            outcome = result.get("outcome", outcome)
+            print(f"        {json.dumps({k: result[k] for k in EVIDENCE_KEYS if k in result})}")
+        if activity["status"] == "Failed":
+            print(f"        {(activity.get('error') or {}).get('message', '')[:400]}")
+    return outcome
+
+
+# --- status ----------------------------------------------------------------------------------
+def cmd_status(args: argparse.Namespace) -> int:
+    env = load_environment(args.env)
+    client = FabricClient(_credential())
+    workspace_id = client.workspace_id(env.workspace)
+    pipeline_id = workspace_id and client.item_id(workspace_id, PIPELINE, "DataPipeline")
+    if not workspace_id or not pipeline_id:
+        print(f"{PIPELINE} not found in '{env.workspace}'; deploy first")
+        return 1
+    runs = client.job_runs(workspace_id, pipeline_id)[: args.last]
+    print(f"Last {len(runs)} run(s) of {PIPELINE} in '{env.workspace}'")
+    for job in runs:
+        _print_run(client, workspace_id, job)
     return 0
