@@ -44,7 +44,7 @@ Cloud, not in the batch log.
 |---|---|
 | Same source content as a succeeded batch | Nothing. A rerun skips it and writes nothing. |
 | Failed while landing or loading bronze | Fix the cause, then rerun the pipeline. The batch resumes from what was committed: landing is reused if its manifest exists, and only this batch's rows are rewritten. |
-| **Transform (dbt) failed** | Fix the model or the data, then **rerun the dbt Production job** in dbt Cloud. Rerunning the pipeline won't rerun dbt: the batch already `succeeded`, so *Land batch* returns `skipped`. A corrected re-delivery from the source also triggers dbt. |
+| **Transform (dbt) failed** | Published models are unchanged (write-audit-publish); the failed build is in `analytics__audit` to inspect. Fix the model or the data, then **rerun the dbt Production job** in dbt Cloud. Rerunning the pipeline won't rerun dbt: the batch already `succeeded`, so *Land batch* returns `skipped`. A corrected re-delivery from the source also triggers dbt. |
 | New source content | A new batch, appended. dbt runs after it. |
 
 Not handled: two runs of the *same* feed at once. The pipeline's concurrency of 1 prevents it.
@@ -88,16 +88,35 @@ fixtures to match the source's physical types.
 
 ![The failed run: ingestion succeeded, Transform (dbt) failed](images/screens/03-fabric-failure.png)
 
-![dbt Cloud: the view is created (05:32:25), then the unique test fails on order 42 (05:32:27)](images/screens/07b-dbt-test-failure.png)
+![dbt Cloud: the unique test fails on order 42](images/screens/07b-dbt-test-failure.png)
 
-**Important finding: a failing test doesn't stop bad data being published.** `dbt build` creates
-the model, then tests it. In run 3, the production view `analytics.stg_jaffle__orders` was
-recreated **before** the `unique` test failed, so for about 10 minutes consumers could see order 42
-twice (100 rows, 99 distinct). The pipeline and dbt both reported the failure, but the object was
-already live. The standard fix is **write-audit-publish**: build into a holding schema, test,
-then swap into production. That's the next dbt enhancement.
+**Finding: a failing test didn't stop consumers seeing bad data.** After run 3, the production
+`analytics.stg_jaffle__orders` showed order 42 twice (100 rows, 99 distinct) until run 4 corrected
+it. The pipeline and dbt both reported the failure, but the bad data was already visible.
+
+### Drill 2: write-audit-publish
+
+The fix: the Production job now builds and tests in `analytics__audit` and publishes to
+`analytics` only if every test passed ([how it works](dbt.md#write-audit-publish)). The drill was
+repeated with new fixtures.
+
+| Run | Delivery | Outcome | Published `analytics.stg_jaffle__orders` |
+|---|---|---|---|
+| 5 | v3: order 17 twice | Audit failed, publish skipped | **Still showed the duplicate:** 100 rows, 99 distinct |
+| 6 | v4: corrected | Passed and published | 99 rows, 99 distinct, now a **table** |
+| 7 | v5: order 23 twice | Audit failed, publish skipped | **Unchanged:** 99 rows, 99 distinct, from run 6's batch. The audit schema held the bad build (order 23 twice). |
+| 8 | v6: corrected | Passed and published | 99 rows, 99 distinct, from the corrected batch; audit and published match |
+
+Run 5 found the real cause of the first finding. Staging was a **view**, and a view reads bronze
+at query time, so the duplicates were visible as soon as *Load bronze* committed, whatever dbt did.
+Write-audit-publish can't protect a view. Staging is now published as a **table**, a snapshot that
+only an audited build replaces. Run 7 proved it: the bad delivery reached bronze and the audit
+schema, but consumers kept the last good data.
 
 **Reproduce it:**
+
+Each pair of fixtures (v1/v2, v3/v4, v5/v6) is a bad delivery and its correction. Every delivery
+must have new content: a repeat of an already-loaded file is skipped by design.
 
 ```bash
 # v1 (the bad delivery) is the feed's default
