@@ -111,3 +111,19 @@ dbt: {host: h, account_id: 7, job_id: 99, key_vault_uri: v, token_secret: s}
     assert rendered.environment == "lab" and rendered.dbt is not None and rendered.dbt.job_id == 99
     with pytest.raises(ConfigError, match="missing"):
         parse_environment("lab", text.replace("job_id: 99, ", ""), {})
+
+
+def test_dbt_step_is_optional_when_values_are_unset():
+    text = """
+workspace: ws
+feeds: [jaffle_orders]
+dbt:
+  host: ${DBT_CLOUD_HOST:-}
+  account_id: ${DBT_CLOUD_ACCOUNT_ID:-}
+  job_id: ${DBT_CLOUD_PROD_JOB_ID:-}
+  key_vault_uri: ${KEY_VAULT_URI:-}
+  token_secret: dbt-cloud-api-token
+"""
+    env = parse_environment("lab", text, {})
+    assert env.dbt is None
+    assert parse_platform(env.platform_yaml()).dbt is None

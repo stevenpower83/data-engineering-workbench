@@ -7,9 +7,10 @@ spark:
 feeds:                              # feeds/<name>.yml deployed to this environment
   - jaffle_orders
   - jaffle_customers
-dbt:                                # optional: run a dbt Cloud job after each new batch
-  host: ${DBT_CLOUD_HOST}
-  account_id: ${DBT_CLOUD_ACCOUNT_ID}
-  job_id: ${DBT_CLOUD_PROD_JOB_ID}
-  key_vault_uri: ${KEY_VAULT_URI}   # vault holding the dbt Cloud service token
+  - jaffle_orders_drill             # failure drill (docs/operations.md)
+dbt:                                # optional: leave these unset for ingestion only
+  host: ${DBT_CLOUD_HOST:-}
+  account_id: ${DBT_CLOUD_ACCOUNT_ID:-}
+  job_id: ${DBT_CLOUD_PROD_JOB_ID:-}
+  key_vault_uri: ${KEY_VAULT_URI:-}   # vault holding the dbt Cloud service token
   token_secret: dbt-cloud-api-token

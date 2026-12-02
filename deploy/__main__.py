@@ -27,6 +27,12 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=help_text, description=help_text)
         if name != "validate":
             p.add_argument("--env", default="lab", help="environment file in environments/ (default: lab)")
+        if name == "deploy":
+            p.add_argument(
+                "--config-only",
+                action="store_true",
+                help="only upload feed metadata and platform settings (no item publish)",
+            )
         if name == "status":
             p.add_argument("--last", type=int, default=3, help="number of recent runs (default: 3)")
         if name == "run":

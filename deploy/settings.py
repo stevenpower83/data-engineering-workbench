@@ -92,6 +92,8 @@ def parse_environment(name: str, text: str, env: dict[str, str]) -> Environment:
     if not feeds or missing:
         raise ConfigError(f"{name}: feeds must list files in feeds/; missing: {missing or 'none listed'}")
     dbt = raw.get("dbt") or None
+    if dbt is not None and not any(dbt.get(k) for k in DBT_KEYS if k != "token_secret"):
+        dbt = None  # values left unset: ingestion only, no dbt step
     if dbt is not None:
         absent = [k for k in DBT_KEYS if not dbt.get(k)]
         if absent:

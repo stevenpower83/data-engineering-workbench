@@ -198,6 +198,11 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         print(f"workspace '{env.workspace}' not found; run `uv run python -m deploy bootstrap --env {env.name}`")
         return 1
 
+    if getattr(args, "config_only", False):
+        print(f"Uploading feed metadata and platform settings to '{env.workspace}' [{env.name}] (items unchanged)")
+        _upload_feeds(env)
+        return 0
+
     revision = _git_revision()
     print(f"Deploying de-workbench {_version()} ({revision}) to '{env.workspace}' [{env.name}]")
     build = render(env)

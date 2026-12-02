@@ -5,7 +5,8 @@ name: Deploy to Fabric
 # One-time setup (docs/ci-cd.md): an Entra app registration with a federated credential for
 # this repo's GitHub environment, Contributor on the workspace, the Fabric tenant setting
 # "Service principals can use Fabric APIs", and these GitHub environment variables:
-#   AZURE_CLIENT_ID, AZURE_TENANT_ID, FABRIC_WORKSPACE (and FABRIC_TEST_WORKSPACE for test).
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, FABRIC_WORKSPACE (and FABRIC_TEST_WORKSPACE for test);
+#   optional dbt step: DBT_CLOUD_HOST, DBT_CLOUD_ACCOUNT_ID, DBT_CLOUD_PROD_JOB_ID, KEY_VAULT_URI.
 on:
   push:
     branches: [main]
@@ -35,6 +36,10 @@ jobs:
       TARGET: ${{ inputs.environment || 'lab' }}
       FABRIC_WORKSPACE: ${{ vars.FABRIC_WORKSPACE }}
       FABRIC_TEST_WORKSPACE: ${{ vars.FABRIC_TEST_WORKSPACE }}
+      DBT_CLOUD_HOST: ${{ vars.DBT_CLOUD_HOST }}
+      DBT_CLOUD_ACCOUNT_ID: ${{ vars.DBT_CLOUD_ACCOUNT_ID }}
+      DBT_CLOUD_PROD_JOB_ID: ${{ vars.DBT_CLOUD_PROD_JOB_ID }}
+      KEY_VAULT_URI: ${{ vars.KEY_VAULT_URI }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
