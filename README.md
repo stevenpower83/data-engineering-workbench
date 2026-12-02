@@ -85,7 +85,7 @@ flowchart LR
 | **Feeds are configuration** | One YAML file per source. The second feed, `jaffle_customers`, needed no code. |
 | **Replay-safe by design** | Content-based batch identity: the same file is skipped, a new one is appended, an interrupted load resumes. |
 | **Lineage on every row** | `_batch_id`, `_source_file`, `_ingested_at`, `_pipeline_run_id` link each row to its file, its Fabric run and the dbt run it triggered. |
-| **dbt owns transformation** | Sources over bronze, staging models with tests and freshness, CI on every pull request, production runs from the Fabric pipeline. |
+| **dbt owns transformation** | Sources over bronze, staging and gold marts with tests, reconciliation and freshness, CI on every pull request, production runs from the Fabric pipeline. |
 | **Runs like production** | Retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
 | **Bad data stays out** | Write-audit-publish: dbt builds and tests in an audit schema and publishes only when every test passes. Proved with deliberate bad deliveries. [Read the drill](docs/operations.md#failure-drill). |
 | **Deployed as code** | Fabric items published with Microsoft's `fabric-cicd`; per-environment settings; no tenant IDs in the repo. |
@@ -141,10 +141,10 @@ uv run python -m deploy status    # recent runs, each step's evidence
 | File feeds → landing → bronze, replay and recovery | ✅ Verified in Fabric |
 | Second feed by configuration only | ✅ Verified |
 | Clean-room deploy into an empty workspace | ✅ Verified |
-| dbt source, staging, tests and freshness; dev, CI and production jobs | ✅ Verified |
+| dbt sources, staging, tests and freshness; dev, CI and production jobs | ✅ Verified |
 | Fabric pipeline triggers dbt (SQL endpoint refresh, Key Vault token) | ✅ Verified |
 | Failure drill: duplicate delivery caught by dbt, then recovered | ✅ Verified |
 | Write-audit-publish: a failed test leaves published data unchanged | ✅ Verified |
-| Marts and reconciliation tests | ⏳ Next |
+| Customers, gold marts (`fct_orders`, `dim_customers`) and reconciliation tests | ✅ Verified |
 | SAP OData and PostgreSQL sources, merge and watermark strategies | ⏳ Planned |
 | CD from GitHub Actions with OIDC | 🔧 Ready; needs a federated credential |
