@@ -28,7 +28,7 @@ GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 PLACEHOLDER = re.compile(r"__[A-Z][A-Z0-9_]*__")
 ZERO_GUID = "00000000-0000-0000-0000-000000000000"
-ITEM_TYPES = {"Lakehouse", "Environment", "Notebook", "DataPipeline"}
+ITEM_TYPES = {"Lakehouse", "Warehouse", "Environment", "Notebook", "DataPipeline"}
 
 
 def item_folders(root: Path = FABRIC) -> list[Path]:

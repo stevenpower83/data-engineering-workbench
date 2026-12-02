@@ -15,7 +15,7 @@ from deploy.fabric_api import FabricClient, FabricError
 from deploy.settings import FEEDS, REPO, Environment, load_environment
 from workbench.config import ConfigError
 
-ITEM_TYPES = ["Lakehouse", "Environment", "Notebook", "DataPipeline"]
+ITEM_TYPES = ["Lakehouse", "Warehouse", "Environment", "Notebook", "DataPipeline"]
 PIPELINE = "pl_ingest_feed"
 LAKEHOUSE = "lh_bronze"
 ONELAKE = "https://onelake.dfs.fabric.microsoft.com"
