@@ -1,6 +1,6 @@
 [project]
 name = "de-workbench"
-version = "0.3.0"
+version = "0.4.0"
 description = "Reusable ingestion building blocks for the data engineering workbench: feed config, batch control, landing, audit columns and bronze load strategies."
 readme = "README.md"
 requires-python = ">=3.10"

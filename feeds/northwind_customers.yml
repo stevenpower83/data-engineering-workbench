@@ -1,0 +1,14 @@
+# Northwind Customers over OData: a public OData v4 service standing in for an SAP Gateway or Dynamics
+# entity set. The extractor follows the service's paging; tests use tests/mocks/odata_server.py.
+name: northwind_customers
+system: northwind
+
+source:
+  type: odata                       # -> workbench.extract.ODataExtractor
+  uri: ${NORTHWIND_ODATA_URL:-https://services.odata.org/V4/Northwind/Northwind.svc}/Customers
+  format: json                      # landed as JSON Lines; bronze keeps every value as a string
+
+bronze:
+  table: northwind.customers
+  strategy: append_batch
+  key: [CustomerID]

@@ -19,7 +19,7 @@ from workbench import control, fabric
 from workbench.audit import BATCH_ID, add_audit_columns
 from workbench.config import FeedConfig, PlatformConfig, SourceConfig
 from workbench.dbt_cloud import DbtCloudClient
-from workbench.extract import EXTRACTORS, HttpFileExtractor
+from workbench.extract import EXTRACTORS, Extractor
 from workbench.identity import batch_id as make_batch_id
 from workbench.landing import MANIFEST_NAME, LandingZone, Manifest
 from workbench.strategies import strategy_for
@@ -27,7 +27,7 @@ from workbench.strategies import strategy_for
 log = logging.getLogger("workbench")
 
 
-def extractor_for(source: SourceConfig) -> HttpFileExtractor:
+def extractor_for(source: SourceConfig) -> Extractor:
     try:
         return EXTRACTORS[source.type](source.uri)
     except KeyError:
@@ -114,7 +114,7 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
     registry.mark(batch_id, control.LOADING, pipeline_run_id=pipeline_run_id)
     try:
         path = str(PurePosixPath(record.landing_folder, manifest["file_name"]))
-        source_df = spark.read.format(feed.source.format).load(path)
+        source_df = read_landed(spark, feed.source.format, path)
         source_rows = source_df.count()
         df = add_audit_columns(source_df, batch_id, pipeline_run_id)
 
@@ -139,6 +139,18 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
         **asdict(outcome),
         **evidence,
     }
+
+
+# Reader options per landed format. JSON values all land as strings: inferring types per batch
+# would let one delivery silently change a column's type. Typing happens in dbt staging.
+READ_OPTIONS: dict[str, dict[str, str]] = {
+    "json": {"primitivesAsString": "true"},
+    "csv": {"header": "true"},
+}
+
+
+def read_landed(spark, file_format: str, path: str):
+    return spark.read.format(file_format).options(**READ_OPTIONS.get(file_format, {})).load(path)
 
 
 def transform_with_dbt(
