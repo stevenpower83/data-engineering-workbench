@@ -5,11 +5,13 @@ sources:
     description: Jaffle Shop sample data, landed by the workbench ingestion pipeline.
     database: lh_bronze              # the lakehouse: dbt reads it cross-database from wh_analytics
     schema: jaffle                   # bronze schema = source system
+    config:
+      loaded_at_field: _ingested_at  # the ingestion audit column
+      freshness:                     # checked by `dbt source freshness` in the production job
+        warn_after: {count: 24, period: hour}
+        error_after: {count: 72, period: hour}
     tables:
       - name: orders
         description: Bronze orders as delivered, one row per order per landed batch.
-        config:
-          loaded_at_field: _ingested_at
-          freshness:                 # checked by `dbt source freshness` in the production job
-            warn_after: {count: 24, period: hour}
-            error_after: {count: 72, period: hour}
+      - name: customers
+        description: Bronze customers as delivered, one row per customer per landed batch.
