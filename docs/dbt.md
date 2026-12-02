@@ -6,10 +6,13 @@ dbt owns everything after bronze: source declarations, models, tests and documen
 
 ```mermaid
 flowchart LR
-    B[(lh_bronze.jaffle.orders<br/>bronze Delta)] -->|"source('jaffle','orders')"| S[stg_jaffle__orders<br/>view]
-    S --> T{{tests<br/>unique · not_null}}
+    B[(lh_bronze.jaffle.orders<br/>bronze Delta)] -->|"1 · build"| A[analytics__audit<br/>stg_jaffle__orders]
+    A --> T{{"2 · test<br/>unique · not_null"}}
+    T -->|"3 · pass: publish"| P[analytics<br/>stg_jaffle__orders]
+    T -.->|fail: stop| X[analytics unchanged]
     subgraph wh_analytics
-        S
+        A
+        P
     end
 ```
 
@@ -21,7 +24,8 @@ flowchart LR
 
 ```
 dbt/
-  dbt_project.yml                       # staging = views, marts = tables
+  dbt_project.yml                       # staging and marts are tables (see write-audit-publish)
+  macros/generate_schema_name.sql       # builds into <schema>__audit when wap_audit is set
   models/staging/jaffle/
     _jaffle__sources.yml                # bronze tables as dbt sources, with freshness
     _jaffle__models.yml                 # grain, column docs and tests
@@ -45,13 +49,36 @@ YAML files prefixed with `_`.
 |---|---|---|
 | **Development** (dbt Studio) | `dbt_<you>` | Your `dbt build` while you develop |
 | **CI job** | `dbt_cloud_pr_<job>_<pr>`, dropped after merge | On every pull request: `dbt build --select state:modified+`, deferring to Production for unchanged models. Reports a `dbt Cloud` check on the PR. |
-| **Production job** | `analytics` | `dbt source freshness`, `dbt build`, docs. Triggered by the Fabric pipeline after each new batch, or by hand. |
+| **Production job** | `analytics__audit`, then `analytics` | `dbt source freshness`, then **write-audit-publish**: `dbt build --vars '{wap_audit: true}'`, then `dbt run`, then docs. Triggered by the Fabric pipeline after each new batch, or by hand. |
 
 ![All three checks on a pull request, including dbt Cloud](images/screens/11-github-pr-checks.png)
 
 > **First run:** the CI job defers to Production's last run to work out what changed. Until
 > Production has run once, CI is cancelled with "could not locate the manifest of another job's
 > previous run". Run the Production job once to create that baseline.
+
+## Write-audit-publish
+
+A failing test must stop bad data reaching consumers, not just report it afterwards. The
+Production job runs two steps:
+
+| Step | Command | Writes to |
+|---|---|---|
+| 1 · Write and audit | `dbt build --vars '{wap_audit: true}'` | `analytics__audit`: every model is built **and tested** here |
+| 2 · Publish | `dbt run` | `analytics`: rebuilt from the same inputs, **only if step 1 passed** |
+
+dbt Cloud stops a job at the first failing step, so a failed test leaves `analytics` exactly as it
+was. The macro [`generate_schema_name`](../dbt/macros/generate_schema_name.sql) adds the
+`__audit` suffix when the variable is set, and otherwise follows dbt's default naming.
+
+**Published models are tables.** dbt's convention is to make staging a view, but a view reads
+bronze at query time: a bad delivery shows through as soon as it lands, whatever dbt does. A table
+is a snapshot that only changes when an audited build publishes it. The
+[failure drill](operations.md#failure-drill) proved both points.
+
+The publish step rebuilds instead of swapping the audited object in. That's safe here because
+nothing else writes to bronze between the two steps: the pipeline runs one feed at a time, and
+dbt runs inside it.
 
 ## How the Fabric pipeline hands over to dbt
 

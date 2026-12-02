@@ -87,7 +87,7 @@ flowchart LR
 | **Lineage on every row** | `_batch_id`, `_source_file`, `_ingested_at`, `_pipeline_run_id` link each row to its file, its Fabric run and the dbt run it triggered. |
 | **dbt owns transformation** | Sources over bronze, staging models with tests and freshness, CI on every pull request, production runs from the Fabric pipeline. |
 | **Runs like production** | Retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
-| **Tested under failure** | A deliberate bad delivery was stopped by a dbt test, then recovered and reconciled. [Read the drill](docs/operations.md#failure-drill). |
+| **Bad data stays out** | Write-audit-publish: dbt builds and tests in an audit schema and publishes only when every test passes. Proved with deliberate bad deliveries. [Read the drill](docs/operations.md#failure-drill). |
 | **Deployed as code** | Fabric items published with Microsoft's `fabric-cicd`; per-environment settings; no tenant IDs in the repo. |
 
 ## Documentation
@@ -144,6 +144,7 @@ uv run python -m deploy status    # recent runs, each step's evidence
 | dbt source, staging, tests and freshness; dev, CI and production jobs | ✅ Verified |
 | Fabric pipeline triggers dbt (SQL endpoint refresh, Key Vault token) | ✅ Verified |
 | Failure drill: duplicate delivery caught by dbt, then recovered | ✅ Verified |
-| Marts, reconciliation tests, write-audit-publish | ⏳ Next |
+| Write-audit-publish: a failed test leaves published data unchanged | ✅ Verified |
+| Marts and reconciliation tests | ⏳ Next |
 | SAP OData and PostgreSQL sources, merge and watermark strategies | ⏳ Planned |
 | CD from GitHub Actions with OIDC | 🔧 Ready; needs a federated credential |
