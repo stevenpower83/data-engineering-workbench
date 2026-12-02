@@ -64,12 +64,15 @@ def test_drill_fixtures_match_the_source_types():
         assert actual == expected, f"{path.name}: {actual}"
 
 
-SCHEDULED = ENV + """
+SCHEDULED = (
+    ENV
+    + """
 schedule:
   daily_at: ["06:00", "18:30"]
   time_zone: AUS Eastern Standard Time
   feeds: [jaffle_orders]
 """
+)
 
 
 def test_schedule_is_parsed_and_rendered_as_a_daily_fabric_schedule():
