@@ -48,12 +48,17 @@ def test_feeds_are_rendered_with_placeholders_resolved(monkeypatch):
     assert parse_feed(rendered, env={}).source.uri == "https://example.test/v2.parquet"
 
 
-def test_drill_fixtures_use_spark_readable_timestamps():
-    """Spark rejects INT64 TIMESTAMP(NANOS); fixtures must use micro- or millisecond precision."""
+def test_drill_fixtures_match_the_source_types():
+    """Fixtures must use the real source file's physical types.
+
+    Two drill runs proved why: nanosecond INT64 timestamps are unreadable by Spark, and INT64
+    timestamps without a timezone read as timestamp_ntz, which bronze's schema policy rejects as a
+    type change. The source stores ORDER_DATE as INT96.
+    """
     from pathlib import Path
 
     pq = pytest.importorskip("pyarrow.parquet")
-    for path in Path(__file__).parents[1].glob("fixtures/drill/*.parquet"):
-        schema = pq.ParquetFile(path).schema
-        for i in range(len(schema)):
-            assert "nanoseconds" not in str(schema.column(i).logical_type), f"{path.name}: {schema.column(i).name}"
+    expected = [("ID", "INT64"), ("USER_ID", "INT64"), ("ORDER_DATE", "INT96"), ("STATUS", "BYTE_ARRAY")]
+    for path in sorted(Path(__file__).parents[1].glob("fixtures/drill/*.parquet")):
+        actual = [(c.name, c.physical_type) for c in pq.ParquetFile(path).schema]
+        assert actual == expected, f"{path.name}: {actual}"
