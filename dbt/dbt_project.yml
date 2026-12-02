@@ -15,7 +15,10 @@ clean-targets: ["target", "dbt_packages"]
 
 models:
   workbench:
+    # Staging is a table, not dbt's usual view. A view reads bronze live, so a bad delivery shows
+    # through the moment it lands and write-audit-publish can't hold it back. A table is a snapshot
+    # that only changes when a build that passed its audit publishes it.
     staging:
-      +materialized: view
+      +materialized: table
     marts:
       +materialized: table
