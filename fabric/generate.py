@@ -97,11 +97,48 @@ LOAD = notebook(
 )
 
 
-def notebook_activity(name: str, item: str, description: str, parameters: dict, timeout: str, retry: int) -> dict:
+TRANSFORM = notebook(
+    "Transform (dbt)",
+    "Hands over to dbt after a new batch reaches bronze: refreshes the lh_bronze SQL endpoint so dbt\n"
+    "sees the new rows, then runs this environment's dbt Cloud job and waits for it. The job id and the\n"
+    "Key Vault holding the dbt token come from `Files/config/platform.yml`. A failed dbt run fails this\n"
+    "activity, so the pipeline run shows it. Run by pl_ingest_feed after Load bronze.",
+    'feed = "jaffle_orders"\nbatch_id = ""\npipeline_run_id = "manual"\n',
+    "import json\n\n"
+    "from workbench.notebook import platform\n"
+    "from workbench.runner import transform_with_dbt\n\n"
+    "settings = platform()\n"
+    "context = notebookutils.runtime.context\n"
+    "result = transform_with_dbt(\n"
+    "    settings,\n"
+    '    fabric_token=notebookutils.credentials.getToken("pbi"),\n'
+    "    dbt_token=(notebookutils.credentials.getSecret(settings.dbt.key_vault_uri, settings.dbt.token_secret)\n"
+    '               if settings.dbt else ""),\n'
+    '    workspace_id=context["currentWorkspaceId"],\n'
+    '    lakehouse_id=context["defaultLakehouseId"],\n'
+    "    feed=feed,\n"
+    "    batch_id=batch_id,\n"
+    "    pipeline_run_id=pipeline_run_id,\n"
+    ")\n"
+    "print(json.dumps(result, indent=2, default=str))\n",
+)
+
+NOTEBOOKS = {"nb_land_batch": LAND, "nb_load_bronze": LOAD, "nb_transform_dbt": TRANSFORM}
+
+
+def notebook_activity(
+    name: str,
+    item: str,
+    description: str,
+    parameters: dict,
+    timeout: str,
+    retry: int,
+    depends_on: str | None = None,
+) -> dict:
     return {
         "name": name,
         "type": "TridentNotebook",
-        "dependsOn": [],
+        "dependsOn": [{"activity": depends_on, "dependencyConditions": ["Succeeded"]}] if depends_on else [],
         "description": description,
         "policy": {
             "timeout": timeout,
@@ -124,7 +161,7 @@ def notebook_activity(name: str, item: str, description: str, parameters: dict, 
 EXIT = "json(activity('Land batch').output.result.exitValue)"
 PIPELINE = {
     "properties": {
-        "description": "Ingest one feed into bronze: land the source batch, then load it to Delta. "
+        "description": "Ingest one feed: land the source batch, load it to bronze Delta, then run dbt. "
         "Driven by feed metadata in lh_bronze Files/config/feeds/<feed>.yml.",
         "concurrency": 1,
         "parameters": {"feed": {"type": "string", "defaultValue": "jaffle_orders"}},
@@ -157,7 +194,21 @@ PIPELINE = {
                             },
                             "0.01:00:00",
                             2,
-                        )
+                        ),
+                        # No retry: a failed dbt run (e.g. a failing test) needs a fix, not a rerun.
+                        notebook_activity(
+                            "Transform (dbt)",
+                            "nb_transform_dbt.Notebook",
+                            "Refresh the SQL endpoint, then run the dbt job (build and test).",
+                            {
+                                "feed": "@pipeline().parameters.feed",
+                                "batch_id": f"@{EXIT}.batch_id",
+                                "pipeline_run_id": "@pipeline().RunId",
+                            },
+                            "0.01:30:00",
+                            0,
+                            depends_on="Load bronze",
+                        ),
                     ],
                     "ifFalseActivities": [],
                 },
@@ -172,7 +223,7 @@ def write(path: Path, content: dict) -> None:
 
 
 if __name__ == "__main__":
-    write(HERE / "nb_land_batch.Notebook" / "notebook-content.ipynb", LAND)
-    write(HERE / "nb_load_bronze.Notebook" / "notebook-content.ipynb", LOAD)
+    for name, content in NOTEBOOKS.items():
+        write(HERE / f"{name}.Notebook" / "notebook-content.ipynb", content)
     write(HERE / "pl_ingest_feed.DataPipeline" / "pipeline-content.json", PIPELINE)
     print("generated notebook and pipeline definitions")

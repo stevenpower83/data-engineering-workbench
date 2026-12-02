@@ -169,12 +169,15 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
 
 # --- deploy ----------------------------------------------------------------------------------
 def _upload_feeds(env: Environment) -> None:
+    """Upload feed metadata and the environment's runtime settings to lh_bronze Files/config/."""
     from azure.storage.filedatalake import DataLakeServiceClient
 
     filesystem = DataLakeServiceClient(ONELAKE, credential=_credential()).get_file_system_client(env.workspace)
-    for feed in env.feeds:
-        target = f"{LAKEHOUSE}.Lakehouse/Files/config/feeds/{feed}.yml"
-        filesystem.get_file_client(target).upload_data((FEEDS / f"{feed}.yml").read_bytes(), overwrite=True)
+    uploads = {f"feeds/{feed}.yml": (FEEDS / f"{feed}.yml").read_bytes() for feed in env.feeds}
+    uploads["platform.yml"] = env.platform_yaml().encode()
+    for relative, content in uploads.items():
+        target = f"{LAKEHOUSE}.Lakehouse/Files/config/{relative}"
+        filesystem.get_file_client(target).upload_data(content, overwrite=True)
         print(f"  uploaded {target}")
 
 

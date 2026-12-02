@@ -1,0 +1,14 @@
+# Jaffle Shop customers: the second file feed. Same source type and strategy as jaffle_orders,
+# so onboarding it is configuration only: no code, notebook or pipeline changes.
+name: jaffle_customers
+system: jaffle
+
+source:
+  type: http_file
+  uri: https://dbtlabsynapsedatalake.blob.core.windows.net/dbt-quickstart-public/jaffle_shop_customers.parquet
+  format: parquet
+
+bronze:
+  table: jaffle.customers
+  strategy: append_batch
+  key: [ID]

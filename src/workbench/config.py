@@ -160,3 +160,41 @@ def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
 
 def load_feed(path: str | Path, env: Mapping[str, str] | None = None) -> FeedConfig:
     return parse_feed(Path(path).read_text(encoding="utf-8"), env)
+
+
+@dataclass(frozen=True)
+class DbtJobConfig:
+    host: str
+    account_id: int
+    job_id: int
+    key_vault_uri: str  # where the dbt Cloud service token is stored
+    token_secret: str  # secret name in that vault
+
+
+@dataclass(frozen=True)
+class PlatformConfig:
+    """Per-environment runtime settings, rendered by `deploy` into Files/config/platform.yml."""
+
+    environment: str
+    dbt: DbtJobConfig | None  # None: this environment has no dbt step
+
+
+def parse_platform(text: str) -> PlatformConfig:
+    raw = yaml.safe_load(text) or {}
+    dbt = raw.get("dbt")
+    return PlatformConfig(
+        environment=str(_require(raw, "environment", "platform")),
+        dbt=DbtJobConfig(
+            host=str(_require(dbt, "host", "dbt")),
+            account_id=int(_require(dbt, "account_id", "dbt")),
+            job_id=int(_require(dbt, "job_id", "dbt")),
+            key_vault_uri=str(_require(dbt, "key_vault_uri", "dbt")),
+            token_secret=str(_require(dbt, "token_secret", "dbt")),
+        )
+        if dbt
+        else None,
+    )
+
+
+def load_platform(path: str | Path) -> PlatformConfig:
+    return parse_platform(Path(path).read_text(encoding="utf-8"))

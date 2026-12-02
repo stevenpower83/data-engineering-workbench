@@ -157,8 +157,7 @@ def check_generated(root: Path = FABRIC) -> list[str]:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     expected = {
-        "nb_land_batch.Notebook/notebook-content.ipynb": module.LAND,
-        "nb_load_bronze.Notebook/notebook-content.ipynb": module.LOAD,
+        **{f"{name}.Notebook/notebook-content.ipynb": content for name, content in module.NOTEBOOKS.items()},
         "pl_ingest_feed.DataPipeline/pipeline-content.json": module.PIPELINE,
     }
     return [

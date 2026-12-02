@@ -17,6 +17,8 @@ PURE = {
     "workbench.extract",
     "workbench.extract.http_file",
     "workbench.schema",
+    "workbench.fabric",
+    "workbench.dbt_cloud",
 }
 
 
