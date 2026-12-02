@@ -1,6 +1,7 @@
 # Failure drill: a re-delivery of the orders file into the same bronze table as jaffle_orders.
 # v1 contains one duplicated order (ID 42), so dbt's unique test on stg_jaffle__orders fails;
-# v2 is the source's corrected re-delivery. Switch with DRILL_ORDERS_URI, then
+# v2 is the source's corrected re-delivery. v3 (order 17 twice) and v4 (corrected, order 17
+# returned) repeat the drill against write-audit-publish. Switch with DRILL_ORDERS_URI, then
 # `python -m deploy deploy --config-only`. See docs/operations.md (Failure drill).
 name: jaffle_orders_drill
 system: jaffle
