@@ -12,8 +12,8 @@ import tomllib
 
 from deploy import validate as offline
 from deploy.fabric_api import FabricClient, FabricError
-from deploy.settings import FEEDS, REPO, Environment, load_environment
-from workbench.config import ConfigError
+from deploy.settings import FEEDS, REPO, Environment, load_environment, read_dotenv
+from workbench.config import ConfigError, load_yaml, parse_feed
 
 ITEM_TYPES = ["Lakehouse", "Warehouse", "Environment", "Notebook", "DataPipeline"]
 PIPELINE = "pl_ingest_feed"
@@ -168,12 +168,29 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
 
 
 # --- deploy ----------------------------------------------------------------------------------
+def render_feed(feed: str) -> str:
+    """The feed file with ${NAME} placeholders resolved from .env and the shell, validated.
+
+    Placeholders are resolved at deploy time, so Fabric receives concrete feed files and a
+    value can change (e.g. DRILL_ORDERS_URI) with `deploy --config-only`. Feed values aren't secrets.
+    """
+    import os
+
+    import yaml
+
+    text = (FEEDS / f"{feed}.yml").read_text(encoding="utf-8")
+    values = {**read_dotenv(), **os.environ}
+    parse_feed(text, env=values)  # fail before upload if the feed is invalid
+    rendered = load_yaml(text, values)
+    return f"# Rendered by deploy from feeds/{feed}.yml\n" + yaml.safe_dump(rendered, sort_keys=False)
+
+
 def _upload_feeds(env: Environment) -> None:
     """Upload feed metadata and the environment's runtime settings to lh_bronze Files/config/."""
     from azure.storage.filedatalake import DataLakeServiceClient
 
     filesystem = DataLakeServiceClient(ONELAKE, credential=_credential()).get_file_system_client(env.workspace)
-    uploads = {f"feeds/{feed}.yml": (FEEDS / f"{feed}.yml").read_bytes() for feed in env.feeds}
+    uploads = {f"feeds/{feed}.yml": render_feed(feed).encode() for feed in env.feeds}
     uploads["platform.yml"] = env.platform_yaml().encode()
     for relative, content in uploads.items():
         target = f"{LAKEHOUSE}.Lakehouse/Files/config/{relative}"
