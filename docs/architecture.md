@@ -24,7 +24,7 @@ Sources and targets vary independently because they only meet at the landed batc
 flowchart LR
     subgraph extract [source-specific · pure Python]
         X1[HttpFileExtractor]
-        X2[SapODataExtractor<br/><i>planned</i>]
+        X2[ODataExtractor<br/>SAP Gateway · Dynamics · Northwind]
     end
     M[[landed batch<br/>files + manifest<br/>+ batch id]]
     subgraph load [target-specific · Spark]
@@ -62,6 +62,10 @@ A non-empty table proves nothing about a particular file. The control table and 
 ## Orchestration
 
 ![One pipeline for every feed](images/02-one-pipeline-many-feeds.png)
+
+`pl_run_feeds` is what the schedule triggers: it runs each scheduled feed through
+`pl_ingest_feed`, one at a time (a schedule can't pass parameters, so `deploy` renders the feed
+list from the environment file's `schedule` section). A failed feed doesn't stop the others.
 
 `pl_ingest_feed(feed)` runs *Land batch* (notebook) → *New batch to load?* (If condition on the
 notebook's exit value) → *Load bronze* (notebook) → *Transform (dbt)* (notebook: refresh the

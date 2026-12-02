@@ -8,7 +8,7 @@ How to monitor runs, rerun safely, diagnose failures, and what the failure drill
 
 | Question | Where to look |
 |---|---|
-| Did the run succeed? How long did each step take? | Fabric **Monitor** hub → `pl_ingest_feed`, or `uv run python -m deploy status` |
+| Did the run succeed? How long did each step take? | Fabric **Monitor** hub → `pl_run_feeds` (scheduled) or `pl_ingest_feed` (one feed), or `uv run python -m deploy status [--scheduled]` |
 | What did a step log? | The notebook run snapshot (the icon next to the activity) |
 | Did dbt pass? Which test failed? | The dbt Cloud run linked in the *Transform (dbt)* output; its trigger names the feed, batch and pipeline run |
 | Which batches exist, in what state, from which run? | `SELECT * FROM ctl.batch_log` on the `lh_bronze` SQL endpoint |
@@ -18,8 +18,25 @@ How to monitor runs, rerun safely, diagnose failures, and what the failure drill
 ![The batch control table](images/screens/05-control-table.png)
 
 ```bash
-uv run python -m deploy status --last 5     # each run, each activity, the evidence it returned
+uv run python -m deploy status --last 5         # single-feed runs: each activity and its evidence
+uv run python -m deploy status --scheduled      # scheduled runs: each feed, then its activities
 ```
+
+### Schedule
+
+`pl_run_feeds` runs daily. The times, time zone and feeds are in the environment file, and
+`deploy` (or `deploy --config-only`) creates or updates the Fabric schedule to match:
+
+```yaml
+schedule:
+  enabled: true
+  daily_at: ["06:00"]
+  time_zone: AUS Eastern Standard Time
+  feeds: [jaffle_customers, jaffle_orders, northwind_customers, northwind_orders]
+```
+
+A scheduled run of unchanged sources is cheap: each feed is fingerprinted, found already loaded,
+and skipped, and dbt only runs after a new batch. Set `enabled: false` and redeploy to pause it.
 
 ### Batch states (`ctl.batch_log.status`)
 

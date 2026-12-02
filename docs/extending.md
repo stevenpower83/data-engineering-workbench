@@ -14,10 +14,17 @@ An extractor moves data from a source to the landing zone. It never knows about 
 2. Register it in `EXTRACTORS` in `src/workbench/extract/__init__.py`. The feed config accepts
    the new `source.type` automatically.
 3. Add unit tests in `tests/unit/test_<name>.py`. Prefer a real local server or container over
-   mocks; see `test_http_file.py`.
+   mocks; see `test_http_file.py`, and `test_odata.py` with its mock service in `tests/mocks/`.
 4. Run `uv run pytest`. `test_contracts.py` checks every registered extractor.
 
-Keep authentication, paging and source quirks inside the extractor. Keep it pure Python (no
+Keep authentication, paging and source quirks inside the extractor.
+
+**Example: OData.** [`odata.py`](../src/workbench/extract/odata.py) was added this way, with no
+change outside `extract/`. It follows next links page by page (v4's `@odata.nextLink`, v2's
+`d.__next`), drops service annotations, and lands JSON Lines. An entity set has no content hash, so
+`fingerprint()` hashes the records themselves, and `land()` checks the count against `$count`.
+Bronze reads JSON with every value as a string, so a delivery can't silently change a column's
+type; dbt staging types it. Keep it pure Python (no
 Spark), so it's testable locally: `test_layering.py` enforces this.
 
 ## Add a bronze load strategy

@@ -26,7 +26,7 @@ without passing checks.
 
 ```mermaid
 flowchart LR
-    S([Source file]):::src -->|Land batch| L[(Landing<br/>raw file + manifest)]:::lake
+    S([Source<br/>file or OData]):::src -->|Land batch| L[(Landing<br/>raw data + manifest)]:::lake
     L -->|Load bronze| B[(Bronze<br/>Delta table)]:::lake
     B -->|Transform| D[dbt models<br/>tested]:::dbt
     classDef src fill:#eef2f7,stroke:#64748b,color:#1e293b
@@ -34,8 +34,13 @@ flowchart LR
     classDef dbt fill:#fff1ec,stroke:#ff694b,color:#5a1e0e
 ```
 
-A feed is one YAML file. The Fabric pipeline `pl_ingest_feed` lands the file untouched, loads it
-into a bronze Delta table with lineage columns, then starts dbt to build and test the models.
+A feed is one YAML file. The Fabric pipeline `pl_ingest_feed` lands the source data untouched,
+loads it into a bronze Delta table with lineage columns, then starts dbt to build and test the
+models. `pl_run_feeds` runs every scheduled feed daily.
+
+> **Source data:** dbt's public sample dataset (Jaffle Shop orders and customers), downloaded as
+> Parquet files, and Northwind from a public **OData** service, read page by page as an SAP Gateway
+> or Dynamics source would be. PostgreSQL is planned.
 
 ### 2 · Safe to run again
 
@@ -82,11 +87,12 @@ flowchart LR
 
 | | |
 |---|---|
-| **Feeds are configuration** | One YAML file per source. The second feed, `jaffle_customers`, needed no code. |
+| **Feeds are configuration** | One YAML file per source. New feeds of an existing type need no code. |
+| **New sources plug in** | A second source type, OData, was added as one extractor class: the load side, notebooks and pipeline didn't change. dbt joins both systems in one mart. |
 | **Replay-safe by design** | Content-based batch identity: the same file is skipped, a new one is appended, an interrupted load resumes. |
 | **Lineage on every row** | `_batch_id`, `_source_file`, `_ingested_at`, `_pipeline_run_id` link each row to its file, its Fabric run and the dbt run it triggered. |
 | **dbt owns transformation** | Sources over bronze, staging and gold marts with tests, reconciliation and freshness, CI on every pull request, production runs from the Fabric pipeline. |
-| **Runs like production** | Retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
+| **Runs like production** | A daily schedule as code, retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
 | **Bad data stays out** | Write-audit-publish: dbt builds and tests in an audit schema and publishes only when every test passes. Proved with deliberate bad deliveries. [Read the drill](docs/operations.md#failure-drill). |
 | **Deployed as code** | Fabric items published with Microsoft's `fabric-cicd`; per-environment settings; no tenant IDs in the repo. |
 
@@ -114,7 +120,8 @@ az login
 uv run python -m deploy doctor    # checks tools, sign-in, workspace, capacity (read-only)
 uv run python -m deploy plan      # shows what will be created (read-only)
 uv run python -m deploy deploy    # builds the library, publishes items, uploads feed config
-uv run python -m deploy run --feed jaffle_orders
+uv run python -m deploy run --feed jaffle_orders   # one feed
+uv run python -m deploy run                        # every scheduled feed (what the schedule runs)
 uv run python -m deploy status    # recent runs, each step's evidence
 ```
 
@@ -140,11 +147,13 @@ uv run python -m deploy status    # recent runs, each step's evidence
 |---|---|
 | File feeds → landing → bronze, replay and recovery | ✅ Verified in Fabric |
 | Second feed by configuration only | ✅ Verified |
+| Second source type: OData (Northwind), paging and count check, through to a cross-source mart | ✅ Verified |
+| Daily schedule (`pl_run_feeds`), defined in the environment file | ✅ Verified |
 | Clean-room deploy into an empty workspace | ✅ Verified |
 | dbt sources, staging, tests and freshness; dev, CI and production jobs | ✅ Verified |
 | Fabric pipeline triggers dbt (SQL endpoint refresh, Key Vault token) | ✅ Verified |
 | Failure drill: duplicate delivery caught by dbt, then recovered | ✅ Verified |
 | Write-audit-publish: a failed test leaves published data unchanged | ✅ Verified |
 | Customers, gold marts (`fct_orders`, `dim_customers`) and reconciliation tests | ✅ Verified |
-| SAP OData and PostgreSQL sources, merge and watermark strategies | ⏳ Planned |
+| PostgreSQL source, merge and watermark strategies | ⏳ Planned |
 | CD from GitHub Actions with OIDC | 🔧 Ready; needs a federated credential |
