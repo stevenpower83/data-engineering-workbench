@@ -5,10 +5,24 @@ must be one of its keys. Adding a source type means adding a class here (see
 docs/extending.md); tests/unit/test_contracts.py checks every entry.
 """
 
+from pathlib import Path
+from typing import Protocol
+
 from workbench.extract.http_file import HttpFileExtractor, IntegrityError, LandedFile
+from workbench.extract.odata import ODataExtractor
+
+
+class Extractor(Protocol):
+    """What the runner needs from a source: identify its content, then land it."""
+
+    def fingerprint(self) -> str: ...
+
+    def land(self, folder: Path) -> LandedFile: ...
+
 
 EXTRACTORS: dict[str, type] = {
     "http_file": HttpFileExtractor,
+    "odata": ODataExtractor,
 }
 
-__all__ = ["EXTRACTORS", "HttpFileExtractor", "IntegrityError", "LandedFile"]
+__all__ = ["EXTRACTORS", "Extractor", "HttpFileExtractor", "IntegrityError", "LandedFile", "ODataExtractor"]

@@ -1,0 +1,17 @@
+version: 2
+
+sources:
+  - name: northwind
+    description: Northwind sample data from a public OData service, landed by the workbench pipeline.
+    database: lh_bronze
+    schema: northwind                # bronze keeps OData values as strings; staging types them
+    config:
+      loaded_at_field: _ingested_at
+      freshness:
+        warn_after: {count: 24, period: hour}
+        error_after: {count: 72, period: hour}
+    tables:
+      - name: customers
+        description: Bronze customers as delivered, one row per customer per landed batch.
+      - name: orders
+        description: Bronze orders as delivered, one row per order per landed batch.

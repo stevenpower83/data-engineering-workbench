@@ -30,3 +30,17 @@ models:
       - name: number_of_orders
         data_tests:
           - not_null
+
+  - name: fct_sales_orders
+    description: Orders from every source system (Jaffle files, Northwind OData) in one shape.
+    columns:
+      - name: order_key
+        description: Primary key, `<source_system>:<order_id>`.
+        data_tests:
+          - unique
+          - not_null
+      - name: source_system
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['jaffle', 'northwind']
