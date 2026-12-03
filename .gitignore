@@ -229,3 +229,6 @@ logs/
 # build outputs and deploy staging
 dist/
 build/
+# Local MTX capture notes, never commit
+mtx-captures.md
+*.bak-*
