@@ -5,10 +5,10 @@
 **Metadata-driven ingestion on Microsoft Fabric, transformed and tested with dbt, deployed as code.**
 
 [![CI](https://github.com/stevenpower83/data-engineering-workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stevenpower83/data-engineering-workbench/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Microsoft Fabric](https://img.shields.io/badge/Microsoft%20Fabric-lakehouse%20%2B%20warehouse-117865)
-![dbt](https://img.shields.io/badge/dbt%20Cloud-staging%20%2B%20tests-FF694B?logo=dbt&logoColor=white)
-![fabric-cicd](https://img.shields.io/badge/deploy-fabric--cicd-5C2D91)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](docs/getting-started.md)
+[![Microsoft Fabric](https://img.shields.io/badge/Microsoft%20Fabric-lakehouse%20%2B%20warehouse-117865)](docs/architecture.md)
+[![dbt](https://img.shields.io/badge/dbt%20Cloud-staging%20%2B%20tests-FF694B?logo=dbt&logoColor=white)](docs/dbt.md)
+[![fabric-cicd](https://img.shields.io/badge/deploy-fabric--cicd-5C2D91)](docs/ci-cd.md)
 
 [How it works](#how-it-works) · [What it shows](#what-it-shows) · [Documentation](#documentation) · [Quick start](#quick-start) · [Status](#status)
 
