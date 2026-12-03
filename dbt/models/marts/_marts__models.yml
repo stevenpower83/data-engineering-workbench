@@ -40,7 +40,20 @@ models:
           - unique
           - not_null
       - name: source_system
+        description: The system the order came from.
         data_tests:
           - accepted_values:
               arguments:
                 values: ['jaffle', 'northwind']
+      - name: order_id
+        description: The order's id in its source system. Unique only within that system.
+      - name: customer_id
+        description: The customer's id in the order's source system.
+      - name: order_date
+        description: The date the order was placed.
+      - name: status
+        description: >-
+          Fulfilment status. Jaffle passes its own status through; Northwind orders are
+          `shipped` once they have a shipped date, otherwise `placed`.
+      - name: source_batch_id
+        description: The bronze batch this order's row came from (lineage back to the landed file).
