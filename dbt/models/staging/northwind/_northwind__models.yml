@@ -9,6 +9,18 @@ models:
         data_tests:
           - unique
           - not_null
+      - name: company_name
+        description: The customer's company name.
+      - name: contact_name
+        description: The main contact at the customer.
+      - name: city
+        description: The customer's city.
+      - name: country
+        description: The customer's country.
+      - name: batch_id
+        description: The bronze batch this row came from (lineage back to the landed delivery).
+      - name: ingested_at
+        description: When that batch landed in bronze. The latest delivery per customer wins.
 
   - name: stg_northwind__orders
     description: One row per Northwind order, typed from the OData strings in bronze.
@@ -19,6 +31,7 @@ models:
           - unique
           - not_null
       - name: customer_id
+        description: The customer who placed the order.
         data_tests:
           - not_null
           - relationships:
@@ -26,5 +39,16 @@ models:
                 to: ref('stg_northwind__customers')
                 field: customer_id
       - name: order_date
+        description: The date the order was placed.
         data_tests:
           - not_null
+      - name: shipped_date
+        description: The date the order shipped. Null if it hasn't shipped yet.
+      - name: freight
+        description: The freight charge for the order.
+      - name: ship_country
+        description: The country the order ships to.
+      - name: batch_id
+        description: The bronze batch this row came from (lineage back to the landed delivery).
+      - name: ingested_at
+        description: When that batch landed in bronze. The latest delivery per order wins.
