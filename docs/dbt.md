@@ -69,7 +69,7 @@ per source, and YAML files prefixed with `_`.
 | **Sources** `jaffle.*`, `northwind.*` | Point at the bronze tables in `lh_bronze`. `loaded_at_field: _ingested_at` (the ingestion audit column) drives `dbt source freshness`: warn after 24 hours, error after 72. |
 | **Staging** `stg_jaffle__*`, `stg_northwind__*` | Rename and type columns (Northwind's OData values arrive as strings: ISO dates and decimals are cast here). Bronze is append-only, so staging keeps each record **as of its latest delivery**. Duplicates *within* one delivery are kept on purpose, so tests catch them. |
 | **Marts** `fct_orders`, `dim_customers` | The gold tables consumers read: orders with their customer, and customers with first and latest order dates and order count (customers without orders included). |
-| **Cross-source mart** `fct_sales_orders` | Orders from both systems in one shape, keyed `<source_system>:<order_id>` because each system has its own ids. |
+| **Cross-source mart** `fct_sales_orders` | Orders from both systems in one shape, keyed `<source_system>:<order_id>` because each system has its own ids. It has an **enforced contract**: every column's name and type is declared in `_marts__models.yml`, and the model casts each column to that type. A change that renames, drops, adds or retypes a column fails the build (and the `dbt Cloud` check) before it reaches consumers. |
 | **Tests** | `unique` and `not_null` on every primary key; `relationships` from orders to customers; `accepted_values` on order status. |
 | **Reconciliation** | Three singular tests: every order id ever delivered to bronze is in `fct_orders` and nothing extra; `dim_customers` order counts add up to `fct_orders`; `fct_sales_orders` holds exactly each system's staged orders. |
 
