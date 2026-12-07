@@ -89,7 +89,8 @@ flowchart LR
 |---|---|
 | **Feeds are configuration** | One YAML file per source. New feeds of an existing type need no code. |
 | **New sources plug in** | A second source type, OData, was added as one extractor class: the load side, notebooks and pipeline didn't change. dbt joins both systems in one mart. |
-| **Replay-safe by design** | Content-based batch identity: the same file is skipped, a new one is appended, an interrupted load resumes. |
+| **Replay-safe by design** | Content-based batch identity: the same file is skipped, a new one is appended, an interrupted load resumes. A failed dbt run is resumed by the next run without extracting again. |
+| **Record handling as configuration** | Extract, match, compare and apply are separate feed settings, with an explicit source contract. A current-state upsert rejects null keys and ambiguous duplicates, compares with a typed, versioned SHA-256 row hash, and records inserted / updated / unchanged / stale counts. [Read the patterns](docs/patterns.md). |
 | **Lineage on every row** | `_batch_id`, `_source_file`, `_ingested_at`, `_pipeline_run_id` link each row to its file, its Fabric run and the dbt run it triggered. |
 | **dbt owns transformation** | Sources over bronze, staging and gold marts with tests, reconciliation and freshness, CI on every pull request, production runs from the Fabric pipeline. |
 | **Runs like production** | A daily schedule as code, an email alert on failure, retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
@@ -104,6 +105,7 @@ flowchart LR
 | Understand the layers, batch identity and orchestration | [Architecture](docs/architecture.md) |
 | See how dbt is set up and triggered | [dbt](docs/dbt.md) |
 | Onboard a new source | [Adding a feed](docs/adding-a-feed.md) |
+| Choose how records are matched, compared and applied (and what's planned) | [Record handling patterns](docs/patterns.md) |
 | Add a new source type or load strategy | [Extending](docs/extending.md) |
 | Monitor, rerun, diagnose, and see the failure drill | [Operations](docs/operations.md) |
 | Understand CI, branch rules and deployment | [CI/CD](docs/ci-cd.md) |
@@ -125,6 +127,10 @@ uv run python -m deploy run                        # every scheduled feed (what 
 uv run python -m deploy status    # recent runs, each step's evidence
 ```
 
+No Fabric needed for the tests: `uv run pytest` runs the unit tests anywhere. The Spark tests and the
+record-handling example also need `uv sync --extra spark` and Java 17 (see
+[examples/patterns](examples/patterns)).
+
 <details><summary><b>Repository layout</b></summary>
 
 | Path | What's there |
@@ -132,12 +138,12 @@ uv run python -m deploy status    # recent runs, each step's evidence
 | [`src/workbench/`](src/workbench) | The ingestion library (a wheel), attached to Fabric notebooks through an Environment |
 | [`feeds/`](feeds) | One YAML file per source |
 | [`environments/`](environments) | One file per deployment target: workspace, Spark size, feeds, optional dbt job |
-| [`fabric/`](fabric) | Fabric items: lakehouse, warehouse `wh_analytics`, environment, three notebooks, pipeline |
+| [`fabric/`](fabric) | Fabric items: lakehouse, warehouse `wh_analytics`, environment, four notebooks, two pipelines |
 | [`dbt/`](dbt) | The dbt project: sources, staging models, tests (dbt Cloud project subdirectory) |
 | [`deploy/`](deploy) | The CLI: `validate`, `doctor`, `plan`, `bootstrap`, `deploy`, `run`, `status` |
-| [`tests/`](tests) | Unit, contract and repository-rule tests, plus drill fixtures |
+| [`tests/`](tests) | Unit, contract and repository-rule tests; Spark tests on local Delta (`tests/spark`); drill fixtures |
 | [`docs/`](docs) | The guides above, with diagrams and screenshots |
-| [`examples/`](examples) | Experiment 0 (direct warehouse load), superseded, kept for comparison |
+| [`examples/`](examples) | A runnable record-handling example ([`patterns/`](examples/patterns)); Experiment 0 (direct warehouse load), superseded, kept for comparison |
 
 </details>
 
@@ -156,5 +162,8 @@ uv run python -m deploy status    # recent runs, each step's evidence
 | Failure drill: duplicate delivery caught by dbt, then recovered | ✅ Verified |
 | Write-audit-publish: a failed test leaves published data unchanged | ✅ Verified |
 | Customers, gold marts (`fct_orders`, `dim_customers`) and reconciliation tests | ✅ Verified |
-| PostgreSQL source, merge and watermark strategies | ⏳ Planned |
+| Record handling: match, compare and current-state upsert, replay-safe, with stage tracking | ✅ Verified on local Delta and in Fabric |
+| Resume a failed apply or dbt run without extracting again | ✅ Verified |
+| Watermark and range extraction, deletes, reconciliation, SCD2 ([milestones](docs/patterns.md#planned-increments)) | ⏳ Planned |
+| PostgreSQL source | ⏳ Planned |
 | CD from GitHub Actions with OIDC | 🔧 Ready; needs a federated credential |

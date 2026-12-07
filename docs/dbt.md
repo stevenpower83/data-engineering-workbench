@@ -11,6 +11,7 @@ flowchart LR
         BC[(jaffle.customers)]
         NO[(northwind.orders)]
         NC[(northwind.customers)]
+        NCC[(northwind_current.customers<br/>one row per customer)]
     end
     subgraph wh_analytics [wh_analytics · built by dbt]
         SO[stg_jaffle__orders]
@@ -25,7 +26,7 @@ flowchart LR
     BC --> SC --> F --> D
     SC --> D
     NO --> NSO --> X
-    NC --> NSC -.->|relationships test| NSO
+    NC -->|Apply records: match, compare, upsert| NCC --> NSC -.->|relationships test| NSO
     SO --> X
 ```
 
@@ -66,8 +67,8 @@ per source, and YAML files prefixed with `_`.
 
 | Piece | What it does |
 |---|---|
-| **Sources** `jaffle.*`, `northwind.*` | Point at the bronze tables in `lh_bronze`. `loaded_at_field: _ingested_at` (the ingestion audit column) drives `dbt source freshness`: warn after 24 hours, error after 72. |
-| **Staging** `stg_jaffle__*`, `stg_northwind__*` | Rename and type columns (Northwind's OData values arrive as strings: ISO dates and decimals are cast here). Bronze is append-only, so staging keeps each record **as of its latest delivery**. Duplicates *within* one delivery are kept on purpose, so tests catch them. |
+| **Sources** `jaffle.*`, `northwind.*`, `northwind_current.*` | Point at the bronze tables in `lh_bronze`, and at the current-state table the ingestion apply step keeps for Northwind customers. `loaded_at_field: _ingested_at` (the ingestion audit column) drives `dbt source freshness` on bronze: warn after 24 hours, error after 72. The current-state source has no freshness check, because an unchanged source leaves its rows untouched. |
+| **Staging** `stg_jaffle__*`, `stg_northwind__*` | Rename and type columns (Northwind's OData values arrive as strings: ISO dates and decimals are cast here). For append-only feeds, staging keeps each record **as of its latest delivery**; `stg_northwind__customers` instead reads the current-state table, so that rule lives in one place ([patterns.md](patterns.md#where-application-happens)). Duplicates *within* one delivery are kept on purpose, so tests catch them. |
 | **Marts** `fct_orders`, `dim_customers` | The gold tables consumers read: orders with their customer, and customers with first and latest order dates and order count (customers without orders included). |
 | **Cross-source mart** `fct_sales_orders` | Orders from both systems in one shape, keyed `<source_system>:<order_id>` because each system has its own ids. It has an **enforced contract**: every column's name and type is declared in `_marts__models.yml`, and the model casts each column to that type. A change that renames, drops, adds or retypes a column fails the build (and the `dbt Cloud` check) before it reaches consumers. |
 | **Tests** | `unique` and `not_null` on every primary key; `relationships` from orders to customers; `accepted_values` on order status. |

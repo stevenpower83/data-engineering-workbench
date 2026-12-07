@@ -80,8 +80,18 @@ stateDiagram-v2
     succeeded --> [*]: later runs skip this content
 ```
 
-`succeeded` means the batch reached bronze. dbt's outcome is recorded by the pipeline run and dbt
-Cloud, not in the batch log.
+`succeeded` means the batch reached bronze. The stages after bronze have their own states in
+`ctl.stage_log` (one row per batch and stage: `apply`, `transform`), with inserted, updated,
+unchanged, stale and rejected counts for apply, and every check of a source is recorded in
+`ctl.source_check`. See [patterns.md](patterns.md#recovery-and-control).
+
+```sql
+-- in the lakehouse SQL endpoint or a notebook
+select feed, stage, status, attempts, inserted, updated, unchanged, stale, rejected, error
+from ctl.stage_log order by started_at desc;
+
+select feed, checked_at, outcome, pending_stages from ctl.source_check order by checked_at desc;
+```
 
 ## Reruns
 
@@ -89,15 +99,18 @@ Cloud, not in the batch log.
 |---|---|
 | Same source content as a succeeded batch | Nothing. A rerun skips it and writes nothing. |
 | Failed while landing or loading bronze | Fix the cause, then rerun the pipeline. The batch resumes from what was committed: landing is reused if its manifest exists, and only this batch's rows are rewritten. |
-| **Transform dbt failed** | Published models are unchanged (write-audit-publish); the failed build is in `analytics__audit` to inspect. Fix the model or the data, then **rerun the dbt Production job** in dbt Cloud. Rerunning the pipeline won't rerun dbt: the batch already `succeeded`, so *Land batch* returns `skipped`. A corrected re-delivery from the source also triggers dbt. |
-| New source content | A new batch, appended. dbt runs after it. |
+| **Transform dbt failed** | Published models are unchanged (write-audit-publish); the failed build is in `analytics__audit` to inspect. Fix the model or the data, then rerun the feed (`deploy run --feed <feed>`, or wait for the schedule): *Land batch* sees the failed `transform` stage, returns `resume_downstream`, and only dbt runs again, with nothing extracted or reloaded. A corrected re-delivery also triggers dbt. |
+| **Apply records failed** | The current-state table is unchanged (the MERGE is all or nothing). Read the error: a **rejected delivery** (null keys, duplicate keys, a tie on the newest sequence) needs a corrected re-delivery or a change to `match`; a **comparison spec change** needs `compare.on_spec_change: update_all` for one run; **OutOfOrderApply** means an older batch was offered after a newer one. Otherwise rerun the feed: apply resumes for the same batch. |
+| Apply committed but the run failed before recording it | Rerun. The same batch is applied again, every row classifies as unchanged, and the stage is recorded as succeeded. |
+| New source content | A new batch, appended. Apply (if configured) and dbt run after it. |
 
 Not handled: two runs of the *same* feed at once. The pipeline's concurrency of 1 prevents it.
 
 **Retries.** *Land batch* and *Load bronze* retry twice, 60 seconds apart. That's the right defence
 against transient platform errors such as capacity throttling, and the steps are idempotent. A
 deterministic error, such as a schema type change, fails on every retry, so read the first error.
-*Transform dbt* doesn't retry.
+*Apply records* also retries twice: replaying a batch changes nothing that's already applied.
+*Transform dbt* doesn't retry; a failed dbt run is resumed by the next pipeline run instead.
 
 ## Failure drill
 
