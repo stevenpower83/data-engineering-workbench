@@ -12,6 +12,8 @@ import workbench
 
 PURE = {
     "workbench.config",
+    "workbench.patterns",
+    "workbench.rowhash",
     "workbench.identity",
     "workbench.landing",
     "workbench.extract",
@@ -47,7 +49,13 @@ def test_no_top_level_pyspark_imports():
 
 
 def test_pure_modules_do_not_import_spark_modules():
-    spark_modules = {"workbench.audit", "workbench.control", "workbench.strategies", "workbench.runner"}
+    spark_modules = {
+        "workbench.audit",
+        "workbench.control",
+        "workbench.strategies",
+        "workbench.runner",
+        "workbench.apply",
+    }
     root = Path(workbench.__file__).parent
     for name in PURE:
         rel = Path(*name.split(".")[1:])

@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             p.add_argument(
                 "--expect",
-                choices=["landed", "loaded", "skipped", "resumed"],
+                choices=["landed", "loaded", "skipped", "resumed", "resume_downstream"],
                 help="fail unless the run ends with this outcome",
             )
     args = parser.parse_args(argv)

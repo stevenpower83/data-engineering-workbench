@@ -1,6 +1,8 @@
 with source as (
 
-    select * from {{ source('northwind', 'customers') }}
+    -- The ingestion apply step keeps one row per customer (feeds/northwind_customers.yml,
+    -- docs/patterns.md), so staging doesn't re-derive the latest delivery here.
+    select * from {{ source('northwind_current', 'customers') }}
 
 ),
 
@@ -13,28 +15,9 @@ renamed as (
         City         as city,
         Country      as country,
         _batch_id    as batch_id,
-        _ingested_at as ingested_at
+        _applied_at  as applied_at
     from source
-
-),
-
-latest_delivery as (
-
-    -- Bronze keeps every landed batch. Staging shows each customer as of its latest delivery.
-    select
-        *,
-        max(ingested_at) over (partition by customer_id) as latest_ingested_at
-    from renamed
 
 )
 
-select
-    customer_id,
-    company_name,
-    contact_name,
-    city,
-    country,
-    batch_id,
-    ingested_at
-from latest_delivery
-where ingested_at = latest_ingested_at
+select * from renamed

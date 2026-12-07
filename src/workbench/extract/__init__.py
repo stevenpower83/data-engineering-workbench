@@ -13,7 +13,14 @@ from workbench.extract.odata import ODataExtractor
 
 
 class Extractor(Protocol):
-    """What the runner needs from a source: identify its content, then land it."""
+    """What the runner needs from a source: identify its content, then land it.
+
+    Each class also declares `extract_modes` (what it can retrieve, see workbench.patterns) and
+    `consistent_snapshot` (whether one delivery is a single consistent read).
+    """
+
+    extract_modes: tuple[str, ...]
+    consistent_snapshot: bool
 
     def fingerprint(self) -> str: ...
 

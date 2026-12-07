@@ -1,7 +1,9 @@
 """AppendBatch: each batch is appended; rerunning a batch replaces only that batch's rows.
 
-Use for event-like or file-drop feeds where every batch is new data. The Delta write with
-`replaceWhere` is a single atomic commit, so a rerun never duplicates or half-writes a batch.
+Use for event-like or file-drop feeds where every batch is new data. The overwrite of the
+batch's rows is a single atomic Delta commit, so a rerun never duplicates or half-writes a batch.
+It uses DataFrameWriterV2 (`writeTo(...).overwrite(condition)`), which open-source Delta and
+Fabric both support; the older `saveAsTable` + `replaceWhere` form fails on open-source Delta.
 """
 
 from __future__ import annotations
@@ -20,14 +22,10 @@ class AppendBatch(BronzeStrategy):
             df.write.format("delta").saveAsTable(table)
             return WriteOutcome(self._last_operation_rows(spark, table), created_table=True)
 
+        from pyspark.sql import functions as F
+
         diff = compare(spark_types(spark.table(table).schema), spark_types(df.schema))
-        (
-            df.write.format("delta")
-            .mode("overwrite")
-            .option("replaceWhere", f"{BATCH_ID} = '{batch_id}'")
-            .option("mergeSchema", "true")
-            .saveAsTable(table)
-        )
+        df.writeTo(table).option("mergeSchema", "true").overwrite(F.col(BATCH_ID) == F.lit(batch_id))
         return WriteOutcome(
             self._last_operation_rows(spark, table),
             created_table=False,

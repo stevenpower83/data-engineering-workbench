@@ -16,6 +16,8 @@ from typing import Any
 import yaml
 
 from workbench.extract import EXTRACTORS
+from workbench.patterns import EXTRACT_MODES as EXTRACT_MODES
+from workbench.patterns import PatternError, RecordPatterns, parse_patterns
 
 # ${NAME} is required; ${NAME:-default} falls back to `default` (shell syntax).
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -56,6 +58,13 @@ class FeedConfig:
     system: str  # source system; groups landing folders and bronze schemas
     source: SourceConfig
     bronze: BronzeConfig
+    # source.contract, extract, match, compare and apply (workbench.patterns). The default is
+    # the original behaviour: snapshot extraction, bronze append only, no current-state target.
+    patterns: RecordPatterns = field(default_factory=RecordPatterns)
+
+    @property
+    def apply(self):
+        return self.patterns.apply
 
 
 def _strings(node: Any) -> Iterator[str]:
@@ -142,11 +151,22 @@ def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
     if isinstance(key, str):
         key = [key]
 
+    source_type = _choice(_require(source, "type", "source"), SOURCE_TYPES, "source.type")
+    try:
+        patterns = parse_patterns(source, raw)
+    except PatternError as exc:
+        raise ConfigError(str(exc)) from None
+    supported = getattr(EXTRACTORS[source_type], "extract_modes", ("snapshot",))
+    if patterns.extract.mode not in supported:
+        raise ConfigError(f"extract.mode {patterns.extract.mode!r} isn't supported by source type {source_type!r}")
+    if patterns.apply and patterns.apply.table.lower() == table.lower():
+        raise ConfigError("apply.table must differ from bronze.table: bronze keeps every delivery unchanged")
+
     return FeedConfig(
         name=_identifier(_require(raw, "name", "feed"), "feed.name"),
         system=_identifier(_require(raw, "system", "feed"), "feed.system"),
         source=SourceConfig(
-            type=_choice(_require(source, "type", "source"), SOURCE_TYPES, "source.type"),
+            type=source_type,
             uri=_require(source, "uri", "source"),
             format=_choice(_require(source, "format", "source"), FILE_FORMATS, "source.format"),
         ),
@@ -155,6 +175,7 @@ def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
             strategy=_choice(_require(bronze, "strategy", "bronze"), STRATEGIES, "bronze.strategy"),
             key=tuple(_identifier(k, "bronze.key") for k in key),
         ),
+        patterns=patterns,
     )
 
 

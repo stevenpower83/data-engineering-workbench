@@ -7,8 +7,9 @@ requires-python = ">=3.10"
 dependencies = ["pyyaml>=6"]
 
 [project.optional-dependencies]
-# Spark is provided by the platform (Fabric / Databricks); install locally only for integration tests.
-spark = ["pyspark>=3.5", "delta-spark>=3.2"]
+# Spark is provided by the platform; install locally only for the Spark tests (tests/spark).
+# Pinned to Fabric Runtime 1.3 (Spark 3.5, Delta Lake 3.2) so local MERGE behaviour matches Fabric.
+spark = ["pyspark>=3.5,<3.6", "delta-spark>=3.2,<3.3"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "types-PyYAML", "pre-commit>=4", "pyarrow>=15"]
@@ -27,6 +28,7 @@ packages = ["src/workbench"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["spark: needs pyspark, delta-spark and Java (tests/spark; skipped when missing)"]
 pythonpath = ["."]
 
 [tool.ruff]

@@ -1,0 +1,29 @@
+# Synthetic example (examples/patterns/demo.py): enrolment records from a student system, where
+# one student has several enrolments and a record can change more than once between deliveries.
+name: enrolments
+system: sis
+
+source:
+  type: http_file
+  uri: https://example.test/enrolments.parquet   # the demo builds deliveries in memory instead
+  format: parquet
+  contract:
+    delivery: partial               # each delivery holds only the records that changed
+    sequence: [modified_at]         # the source's last-modified time orders versions of a record
+    deletes: none
+
+bronze:
+  table: sis.enrolments             # every delivery, as delivered
+  strategy: append_batch
+
+match:
+  keys: [student_id, enrolment_id]  # composite business key
+  duplicates: latest                # several versions in one delivery: keep the newest by sequence
+
+compare:
+  mode: row_hash
+  columns: [school_id, status, start_date, end_date]   # what counts as a change
+
+apply:
+  mode: upsert                      # current state: one row per enrolment
+  table: sis_current.enrolments

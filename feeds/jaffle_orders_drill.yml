@@ -2,7 +2,8 @@
 # v1 contains one duplicated order (ID 42), so dbt's unique test on stg_jaffle__orders fails;
 # v2 is the source's corrected re-delivery. v3 (order 17 twice) and v4 (corrected, order 17
 # returned) repeat it against write-audit-publish; v5 (order 23 twice) and v6 (corrected) prove
-# the published table holds. Switch with DRILL_ORDERS_URI, then
+# the published table holds. v7 holds v6's rows re-encoded (new bytes, so a new batch): bronze
+# appends it and the current state doesn't change. Switch with DRILL_ORDERS_URI, then
 # `python -m deploy deploy --config-only`. See docs/operations.md (Failure drill).
 name: jaffle_orders_drill
 system: jaffle

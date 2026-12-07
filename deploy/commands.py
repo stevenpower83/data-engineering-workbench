@@ -333,7 +333,25 @@ def _run_scheduled(env: Environment) -> int:
     return 0
 
 
-EVIDENCE_KEYS = ("batch_id", "outcome", "rows_in_batch", "total_rows", "distinct_keys", "null_keys", "batches")
+EVIDENCE_KEYS = (
+    "batch_id",
+    "outcome",
+    "pending",
+    "rows_in_batch",
+    "total_rows",
+    "distinct_keys",
+    "null_keys",
+    "batches",
+    "target",
+    "inserted",
+    "updated",
+    "unchanged",
+    "stale",
+    "superseded",
+    "reason",
+)
+# The run's outcome is the ingestion outcome: Load bronze's when it ran, else Land batch's.
+OUTCOME_ACTIVITIES = ("Load bronze", "Land batch")
 
 
 def _print_run(client: FabricClient, workspace_id: str, job: dict) -> str | None:
@@ -345,7 +363,7 @@ def _print_run(client: FabricClient, workspace_id: str, job: dict) -> str | None
 def _print_activities(client: FabricClient, workspace_id: str, run_id: str, indent: str = "    ") -> str | None:
     now = datetime.now(timezone.utc)
     window = ((now - timedelta(days=7)).isoformat(), (now + timedelta(hours=1)).isoformat())
-    outcome = None
+    outcomes: dict[str, str] = {}
     for activity in client.activity_runs(workspace_id, run_id, *window):
         seconds = (activity.get("durationInMs") or 0) / 1000
         output = activity.get("output") or {}
@@ -361,11 +379,12 @@ def _print_activities(client: FabricClient, workspace_id: str, run_id: str, inde
         exit_value = (output.get("result") or {}).get("exitValue")
         if exit_value and activity["status"] == "Succeeded":
             result = json.loads(exit_value)
-            outcome = result.get("outcome", outcome)
+            if "outcome" in result:
+                outcomes[activity["activityName"]] = result["outcome"]
             print(f"{indent}    {json.dumps({k: result[k] for k in EVIDENCE_KEYS if k in result})}")
         if activity["status"] == "Failed":
             print(f"{indent}    {(activity.get('error') or {}).get('message', '')[:400]}")
-    return outcome
+    return next((outcomes[name] for name in OUTCOME_ACTIVITIES if name in outcomes), None)
 
 
 # --- status ----------------------------------------------------------------------------------

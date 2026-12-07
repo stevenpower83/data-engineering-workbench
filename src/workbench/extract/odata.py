@@ -29,6 +29,12 @@ class ODataExtractor:
     `$select`/`$filter`), `source.format: json`.
     """
 
+    # Capabilities (docs/patterns.md): pages are separate requests, so records inserted or deleted
+    # while paging can shift between pages. A delivery isn't a guaranteed consistent snapshot,
+    # which matters before treating a missing key as a delete.
+    extract_modes = ("snapshot",)
+    consistent_snapshot = False
+
     def __init__(self, uri: str, timeout: int = 60):
         if urlparse(uri).scheme not in ("http", "https"):
             raise ValueError(f"not an http(s) uri: {uri!r}")
