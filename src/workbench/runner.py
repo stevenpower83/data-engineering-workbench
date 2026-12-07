@@ -1,10 +1,14 @@
-"""The two ingestion steps a platform job runs, each returning JSON-serialisable evidence.
+"""The steps a platform job runs for one feed, each returning JSON-serialisable evidence.
 
-    land_batch:  source -> landing   (identify batch, skip if already loaded, land + manifest)
-    load_bronze: landing -> bronze   (read landed file natively, audit columns, strategy write, verify)
+    land_batch:      source -> landing   (identify batch, skip if already done, land + manifest)
+    load_bronze:     landing -> bronze   (read landed file natively, audit columns, strategy write, verify)
+    apply_batch:     bronze -> current   (match, compare and apply one batch; only with an apply section)
+    transform_batch: dbt                 (refresh the SQL endpoint, run the dbt job)
 
-They're separate so the orchestrator shows each step's duration and failure point, and so
-a failed bronze load can be rerun without touching the source again.
+They're separate so the orchestrator shows each step's duration and failure point, and so a
+failed step can be rerun without touching the source again. A batch whose bronze load already
+succeeded is only skipped when every downstream stage for it succeeded too; otherwise
+land_batch returns `resume_downstream` and the pipeline reruns just the pending stages.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 from workbench import control, fabric
+from workbench.apply import RejectedDelivery, applier_for
 from workbench.audit import BATCH_ID, add_audit_columns
 from workbench.config import FeedConfig, PlatformConfig, SourceConfig
 from workbench.dbt_cloud import DbtCloudClient
@@ -34,12 +39,46 @@ def extractor_for(source: SourceConfig) -> Extractor:
         raise ValueError(f"no extractor for source type {source.type!r}") from None
 
 
-def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str) -> dict:
+def pending_stages(spark, feed: FeedConfig, batch_id: str, transform_configured: bool) -> list[str]:
+    """Downstream stages that haven't succeeded for a batch whose bronze load has.
+
+    apply is pending until it succeeds. transform is pending only after an attempt that didn't
+    succeed: batches loaded before stages were tracked have no row and aren't rerun.
+    """
+    stages = control.StageRegistry(spark)
+    stages.ensure()
+    pending = []
+    if feed.apply:
+        record = stages.get(batch_id, control.APPLY)
+        if record is None or record.status != control.SUCCEEDED:
+            pending.append(control.APPLY)
+    if transform_configured:
+        record = stages.get(batch_id, control.TRANSFORM)
+        if record is not None and record.status != control.SUCCEEDED:
+            pending.append(control.TRANSFORM)
+        elif record is None and control.APPLY in pending:
+            pending.append(control.TRANSFORM)  # the current-state target will change: dbt must follow
+    return pending
+
+
+def land_batch(
+    spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str, transform_configured: bool = False
+) -> dict:
     registry = control.BatchRegistry(spark)
     registry.ensure()
     extractor = extractor_for(feed.source)
 
-    fingerprint = extractor.fingerprint()
+    try:
+        fingerprint = extractor.fingerprint()
+    except Exception as exc:
+        control.record_check(
+            spark,
+            feed=feed.name,
+            outcome=control.CHECK_FAILED,
+            pipeline_run_id=pipeline_run_id,
+            error=f"source check: {exc}",
+        )
+        raise
     bid = make_batch_id(feed.name, feed.source.uri, fingerprint)
     log.info("feed %s: fingerprint %s -> batch %s", feed.name, fingerprint, bid)
     result = {
@@ -52,6 +91,24 @@ def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str)
 
     existing = registry.get(bid)
     if existing and existing.status == control.SUCCEEDED:
+        pending = pending_stages(spark, feed, bid, transform_configured)
+        outcome = control.RESUMED_DOWNSTREAM if pending else control.NO_CHANGE
+        control.record_check(
+            spark,
+            feed=feed.name,
+            outcome=outcome,
+            pipeline_run_id=pipeline_run_id,
+            batch_id=bid,
+            pending=",".join(pending) or None,
+        )
+        if pending:
+            log.info("batch %s already in bronze; resuming %s", bid, pending)
+            return {
+                **result,
+                "outcome": "resume_downstream",
+                "pending": pending,
+                "landing_folder": existing.landing_folder,
+            }
         log.info("batch %s already succeeded; skipping", bid)
         return {**result, "outcome": "skipped", "landing_folder": existing.landing_folder}
 
@@ -97,7 +154,18 @@ def land_batch(spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str)
         registry.mark(bid, control.LANDED, pipeline_run_id=pipeline_run_id)
     except Exception as exc:
         registry.mark(bid, control.FAILED, error=f"landing: {exc}")
+        control.record_check(
+            spark,
+            feed=feed.name,
+            outcome=control.CHECK_FAILED,
+            pipeline_run_id=pipeline_run_id,
+            batch_id=bid,
+            error=f"landing: {exc}",
+        )
         raise
+    control.record_check(
+        spark, feed=feed.name, outcome=control.NEW_BATCH, pipeline_run_id=pipeline_run_id, batch_id=bid
+    )
     return {**result, "outcome": outcome, "landing_folder": folder}
 
 
@@ -139,6 +207,71 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
         **asdict(outcome),
         **evidence,
     }
+
+
+class OutOfOrderApply(RuntimeError):
+    """Applying this batch would overwrite the target with an older delivery."""
+
+
+def apply_batch(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipeline_run_id: str) -> dict:
+    """Bronze batch -> current-state target (workbench.apply). Skipped when the feed has no apply section."""
+    if feed.apply is None:
+        return {"feed": feed.name, "batch_id": batch_id, "outcome": "skipped", "reason": "no apply section"}
+    record = control.BatchRegistry(spark).get(batch_id)
+    if record is None or record.status != control.SUCCEEDED:
+        raise RuntimeError(f"batch {batch_id} isn't loaded to bronze (status {record.status if record else None})")
+    stages = control.StageRegistry(spark)
+    stages.ensure()
+    previous = stages.get(batch_id, control.APPLY)
+    if previous and previous.status == control.SUCCEEDED:
+        return {"feed": feed.name, "batch_id": batch_id, "outcome": "skipped", "reason": "already applied"}
+
+    manifest = json.loads(zone.local_path(f"{record.landing_folder}/{MANIFEST_NAME}").read_text(encoding="utf-8"))
+    landed_at = datetime.fromisoformat(manifest["landed_at"])
+    target = feed.apply.table
+    if not feed.patterns.contract.sequence:
+        # Without a sequence in the data, delivery order is the only ordering: a batch that landed
+        # before the one already applied would roll the target back.
+        latest = stages.succeeded_after(control.APPLY, target, landed_at)
+        if latest:
+            raise OutOfOrderApply(
+                f"{target} already reflects batch {latest.batch_id}, which landed after {batch_id}; applying "
+                "an older delivery would roll the target back. Add source.contract.sequence so each record's "
+                "version decides, or rerun the latest batch instead"
+            )
+
+    stages.start(
+        batch_id=batch_id,
+        stage=control.APPLY,
+        feed=feed.name,
+        target=target,
+        landed_at=landed_at,
+        pipeline_run_id=pipeline_run_id,
+    )
+    try:
+        delivery = spark.table(feed.bronze.table).where(f"{BATCH_ID} = '{batch_id}'")
+        outcome = applier_for(feed.apply.mode).apply(spark, delivery, feed, batch_id, pipeline_run_id)
+    except RejectedDelivery as exc:
+        stages.finish(batch_id, control.APPLY, control.FAILED, counts={"rejected": exc.rejected}, error=str(exc))
+        raise
+    except Exception as exc:
+        stages.finish(batch_id, control.APPLY, control.FAILED, error=str(exc))
+        raise
+    evidence = asdict(outcome)
+    stages.finish(
+        batch_id,
+        control.APPLY,
+        control.SUCCEEDED,
+        counts=evidence,
+        detail=json.dumps({"compare_spec": outcome.compare_spec, "superseded": outcome.superseded}),
+    )
+    log.info(
+        "batch %s applied to %s: %s",
+        batch_id,
+        target,
+        {k: evidence[k] for k in ("inserted", "updated", "unchanged", "stale")},
+    )
+    return {"feed": feed.name, "batch_id": batch_id, "outcome": "applied", **evidence}
 
 
 # Reader options per landed format. JSON values all land as strings: inferring types per batch
@@ -184,6 +317,36 @@ def transform_with_dbt(
     if not result.succeeded:
         failed = [s["name"] for s in result.steps if s["status"] not in ("Success", "Skipped")]
         raise RuntimeError(f"dbt run {result.run_id} {result.status} at {failed}: {result.url}")
+    return evidence
+
+
+def transform_batch(
+    spark, platform: PlatformConfig, *, feed: str, batch_id: str, pipeline_run_id: str, **handover
+) -> dict:
+    """transform_with_dbt, tracked in ctl.stage_log so a failed dbt run is retried by the next run."""
+    if platform.dbt is None:
+        return transform_with_dbt(platform, feed=feed, batch_id=batch_id, pipeline_run_id=pipeline_run_id, **handover)
+    stages = control.StageRegistry(spark)
+    stages.ensure()
+    previous = stages.get(batch_id, control.TRANSFORM)
+    if previous and previous.status == control.SUCCEEDED:
+        return {"outcome": "skipped", "reason": "already transformed"}
+    stages.start(
+        batch_id=batch_id,
+        stage=control.TRANSFORM,
+        feed=feed,
+        target=None,
+        landed_at=None,
+        pipeline_run_id=pipeline_run_id,
+    )
+    try:
+        evidence = transform_with_dbt(
+            platform, feed=feed, batch_id=batch_id, pipeline_run_id=pipeline_run_id, **handover
+        )
+    except Exception as exc:
+        stages.finish(batch_id, control.TRANSFORM, control.FAILED, error=str(exc))
+        raise
+    stages.finish(batch_id, control.TRANSFORM, control.SUCCEEDED, detail=json.dumps({"run": evidence.get("run_id")}))
     return evidence
 
 

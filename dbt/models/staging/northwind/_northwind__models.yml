@@ -2,7 +2,9 @@ version: 2
 
 models:
   - name: stg_northwind__customers
-    description: One row per Northwind customer, as of its latest delivery from bronze.
+    description: >
+      One row per Northwind customer, from the current-state table the ingestion apply step
+      maintains (match on CustomerID, row-hash comparison, upsert).
     columns:
       - name: customer_id
         description: Primary key (five-letter code).
@@ -18,9 +20,9 @@ models:
       - name: country
         description: The customer's country.
       - name: batch_id
-        description: The bronze batch this row came from (lineage back to the landed delivery).
-      - name: ingested_at
-        description: When that batch landed in bronze. The latest delivery per customer wins.
+        description: The bronze batch that last changed this customer (lineage back to the landed delivery).
+      - name: applied_at
+        description: When that change was applied to the current-state table.
 
   - name: stg_northwind__orders
     description: One row per Northwind order, typed from the OData strings in bronze.

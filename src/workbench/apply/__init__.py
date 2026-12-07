@@ -1,0 +1,22 @@
+"""Appliers: bronze batch -> current-state target, selected by `apply.mode` in the feed file.
+
+Bronze keeps every delivery as it arrived; an applier maintains a projection of it (one row
+per key) for consumers that want the current state. See docs/patterns.md.
+"""
+
+from workbench.apply.base import Applier, ApplyOutcome, CompareSpecChanged, RejectedDelivery
+from workbench.apply.upsert import CurrentStateUpsert
+
+APPLIERS: dict[str, type[Applier]] = {
+    CurrentStateUpsert.name: CurrentStateUpsert,
+}
+
+
+def applier_for(mode: str) -> Applier:
+    try:
+        return APPLIERS[mode]()
+    except KeyError:
+        raise ValueError(f"unknown apply mode {mode!r}; known: {sorted(APPLIERS)}") from None
+
+
+__all__ = ["APPLIERS", "Applier", "ApplyOutcome", "CompareSpecChanged", "RejectedDelivery", "applier_for"]

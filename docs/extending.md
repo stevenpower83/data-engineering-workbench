@@ -39,6 +39,20 @@ A strategy writes one batch's DataFrame, already carrying audit columns, to a br
    `STRATEGIES` in `src/workbench/config.py`. The contract test fails if the two differ.
 4. Use `workbench.schema.compare` to apply the bronze schema policy (additive only).
 
+## Add an apply mode
+
+1. Add a class to `src/workbench/apply/` that subclasses `Applier`, sets `name`, and implements
+   `apply(spark, delivery, feed, batch_id, pipeline_run_id) -> ApplyOutcome`. Applying the same
+   batch twice must change nothing, and the counts must come from the data, not be estimated.
+2. Register it in `APPLIERS`, move its name from `PLANNED["apply.mode"]` to `APPLY_MODES` in
+   `workbench/patterns.py`, and add its combination rules to `validate_patterns`.
+3. Add Spark tests in `tests/spark/` (they run locally with `uv sync --extra spark` and Java 17,
+   and in CI): replay, rejection, ordering and recovery cases, as in `test_upsert.py`.
+4. Document it in [patterns.md](patterns.md): status, combinations and the decision table.
+
+Comparison rules belong in `workbench/rowhash.py` (plain Python) with the Spark expression beside
+it in `workbench/apply/spark_hash.py`; a change to the encoding needs a new spec version.
+
 ## Change a notebook or the pipeline
 
 The definitions in `fabric/` are generated. Edit `fabric/generate.py`, then:

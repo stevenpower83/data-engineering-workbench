@@ -1,5 +1,7 @@
 # Northwind Customers over OData: a public OData v4 service standing in for an SAP Gateway or Dynamics
 # entity set. The extractor follows the service's paging; tests use tests/mocks/odata_server.py.
+# Bronze keeps every delivery; the apply section keeps a current-state table with one row per
+# customer (docs/patterns.md). dbt staging reads that table instead of choosing the latest delivery.
 name: northwind_customers
 system: northwind
 
@@ -7,8 +9,21 @@ source:
   type: odata                       # -> workbench.extract.ODataExtractor
   uri: ${NORTHWIND_ODATA_URL:-https://services.odata.org/V4/Northwind/Northwind.svc}/Customers
   format: json                      # landed as JSON Lines; bronze keeps every value as a string
+  contract:
+    delivery: complete              # the entity set is the whole customer population
+    deletes: none                   # the service has no delete flag or tombstones
 
 bronze:
   table: northwind.customers
   strategy: append_batch
   key: [CustomerID]
+
+match:
+  keys: [CustomerID]                # business key; a duplicate in one delivery rejects it
+
+compare:
+  mode: row_hash                    # SHA-256 over every non-key column (rowhash-v1)
+
+apply:
+  mode: upsert                      # insert new customers, update changed ones
+  table: northwind_current.customers

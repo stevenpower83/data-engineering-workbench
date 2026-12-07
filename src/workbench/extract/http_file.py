@@ -36,6 +36,12 @@ class HttpFileExtractor:
     Feed config: `source.type: http_file`, `source.uri`, `source.format`.
     """
 
+    # Capabilities (docs/patterns.md): one request returns one whole object, so a delivery is a
+    # consistent snapshot of that object. Whether the object is the source's complete population
+    # is a source contract (`source.contract.delivery`), not something the extractor can know.
+    extract_modes = ("snapshot",)
+    consistent_snapshot = True
+
     def __init__(self, uri: str, timeout: int = 60):
         if urlparse(uri).scheme not in ("http", "https"):
             raise ValueError(f"not an http(s) uri: {uri!r}")

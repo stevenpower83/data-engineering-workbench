@@ -34,6 +34,8 @@ def test_extractor_contract(name, cls):
     for method in ("fingerprint", "land"):
         assert callable(getattr(cls, method, None)), f"{cls.__name__} must implement {method}()"
     assert inspect.getdoc(cls), "extractors document what they read"
+    assert set(cls.extract_modes) <= set(config.EXTRACT_MODES), "extract modes must be implemented ones"
+    assert isinstance(cls.consistent_snapshot, bool), "extractors declare whether a delivery is consistent"
 
 
 def test_strategies_reject_unexpected_batch_ids():

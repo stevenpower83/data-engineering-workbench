@@ -15,3 +15,14 @@ sources:
         description: Bronze customers as delivered, one row per customer per landed batch.
       - name: orders
         description: Bronze orders as delivered, one row per order per landed batch.
+
+  - name: northwind_current
+    description: >
+      Current-state tables maintained by the ingestion apply step: one row per key, updated only
+      when a delivery changes a record. No freshness check here: an unchanged source leaves these
+      rows untouched, so delivery freshness is checked on the bronze source above.
+    database: lh_bronze
+    schema: northwind_current
+    tables:
+      - name: customers
+        description: One row per customer (match on CustomerID, row-hash comparison, upsert).

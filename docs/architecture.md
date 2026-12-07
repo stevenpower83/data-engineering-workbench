@@ -8,7 +8,8 @@
 |---|---|---|---|
 | **Landing** | `lh_bronze/Files/landing/<system>/<feed>/ingest_date=<date>/batch_id=<id>/` | *Land batch* | Exactly what arrived, written once, with `_manifest.json` written last |
 | **Bronze** | `lh_bronze` Delta tables, one schema per source system (`jaffle.orders`) | *Load bronze* | Source schema as delivered + audit columns; idempotent per batch; additive schema changes only |
-| **Control** | `lh_bronze` → `ctl.batch_log` | both steps | One row per batch: fingerprint, landing folder, status, attempts, rows, run id, error |
+| **Current state** | `lh_bronze` Delta tables, `<system>_current` schemas (`northwind_current.customers`) | *Apply records*, for feeds with an `apply` section | One row per business key: matched, compared and upserted from bronze batches (see [patterns.md](patterns.md)) |
+| **Control** | `lh_bronze` → `ctl.batch_log`, `ctl.stage_log`, `ctl.source_check` | every step | Batch log: one row per batch (fingerprint, landing folder, status, attempts, rows, run id, error). Stage log: apply and dbt per batch, with counts. Source check: every check, including "no change" |
 | **Silver / gold** | Fabric Warehouse `wh_analytics`, built by dbt | dbt Cloud | dbt owns sources, models and tests (see [dbt.md](dbt.md)); built and tested in an audit schema, published only when tests pass; staging and the `fct_orders` / `dim_customers` marts are live |
 
 Landing sits inside the bronze lakehouse's **Files** area, the standard Fabric layout. When
@@ -50,11 +51,12 @@ the source without downloading it (for HTTP: Content-MD5, else ETag + size).
 
 | Case | Handled by |
 |---|---|
-| The same file submitted twice | Same batch id, status `succeeded` → skipped |
+| The same file submitted twice | Same batch id, status `succeeded` → skipped, recorded as `no_change` |
+| The same file, but apply or dbt failed for it | `resume_downstream`: only the unfinished stages run again ([patterns.md](patterns.md#recovery-and-control)) |
 | A genuinely new file | New batch id → appended |
 | Interrupted while landing | The manifest is missing → landed again into the same folder |
 | Interrupted after landing | The manifest is present → reused; the source isn't contacted |
-| Interrupted while loading | `replaceWhere _batch_id = …` rewrites only that batch, atomically |
+| Interrupted while loading | an overwrite of `_batch_id = <batch>` rewrites only that batch, atomically |
 | Concurrent runs of one feed | Prevented by pipeline concurrency 1, not by the library |
 
 A non-empty table proves nothing about a particular file. The control table and `_batch_id` do.
@@ -68,10 +70,13 @@ A non-empty table proves nothing about a particular file. The control table and 
 list from the environment file's `schedule` section). A failed feed doesn't stop the others.
 
 `pl_ingest_feed(feed)` runs *Land batch* (notebook) → *New batch to load?* (If condition on the
-notebook's exit value) → *Load bronze* (notebook) → *Transform dbt* (notebook: refresh the
-lakehouse SQL endpoint, then run the dbt Production job and wait). The notebooks share one Spark
-session (`sessionTag`, plus high concurrency for pipeline notebooks). The ingestion steps retry on
-transient errors; the dbt step doesn't. The pipeline runs one at a time. The notebooks return JSON evidence, which appears in the Monitor
+notebook's exit value) → *Load bronze* (notebook) → *Apply records* (notebook: match, compare and
+upsert into the current-state table; skipped for feeds without an `apply` section) → *Transform
+dbt* (notebook: refresh the lakehouse SQL endpoint, then run the dbt Production job and wait). A
+batch already in bronze still goes through the If condition when a later stage hasn't succeeded
+for it (`resume_downstream`); each notebook then skips what's already done. The notebooks share one Spark
+session (`sessionTag`, plus high concurrency for pipeline notebooks). The ingestion and apply steps
+retry on transient errors (they're replay-safe); the dbt step doesn't. The pipeline runs one at a time. The notebooks return JSON evidence, which appears in the Monitor
 hub and in `python -m deploy run`.
 
 ```mermaid
@@ -79,6 +84,7 @@ sequenceDiagram
     participant P as pl_ingest_feed
     participant L as Land batch
     participant B as Load bronze
+    participant A as Apply records
     participant T as Transform dbt
     participant D as dbt Cloud
     P->>L: feed, run id
@@ -87,12 +93,16 @@ sequenceDiagram
         L->>L: land file + manifest, verify MD5
         P->>B: batch id (same Spark session)
         B->>B: audit columns, Delta write for this batch only, verify counts
+        P->>A: batch id
+        A->>A: reject null keys / ambiguous duplicates, compare, MERGE changes
         P->>T: batch id
         T->>T: refresh lakehouse SQL endpoint
         T->>D: run production job, wait
         D-->>T: build and test result
-    else already loaded
-        L-->>P: skipped
+    else in bronze, a later stage unfinished
+        L-->>P: resume_downstream (pending stages run, the rest skip)
+    else nothing to do
+        L-->>P: skipped (recorded as no_change)
     end
 ```
 

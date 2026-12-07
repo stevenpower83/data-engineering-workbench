@@ -69,15 +69,17 @@ def notebook(title: str, description: str, parameters: str, body: str) -> dict:
 
 LAND = notebook(
     "Land batch",
-    "Source -> landing for one feed. Identifies the batch from the source content, skips it if it\n"
-    "was already loaded, otherwise lands the file and a manifest under `Files/landing/` in lh_bronze.\n"
+    "Source -> landing for one feed. Identifies the batch from the source content. A batch that was\n"
+    "already loaded is skipped, unless a later stage (apply, dbt) hasn't succeeded for it yet; then the\n"
+    "result is `resume_downstream` and only those stages run again. Otherwise lands the file and a\n"
+    "manifest under `Files/landing/` in lh_bronze. Every check is recorded in `ctl.source_check`.\n"
     "Logic lives in the `workbench` library (attached through env_workbench). Run by pl_ingest_feed.",
     'feed = "jaffle_orders"\npipeline_run_id = "manual"\n',
     "import json\n\n"
-    "from workbench.notebook import setup\n"
+    "from workbench.notebook import platform, setup\n"
     "from workbench.runner import land_batch\n\n"
     "config, zone = setup(feed, pipeline_run_id)\n"
-    "result = land_batch(spark, config, zone, pipeline_run_id)\n"
+    "result = land_batch(spark, config, zone, pipeline_run_id, transform_configured=platform().dbt is not None)\n"
     "print(json.dumps(result, indent=2, default=str))\n",
 )
 
@@ -102,14 +104,17 @@ TRANSFORM = notebook(
     "Hands over to dbt after a new batch reaches bronze: refreshes the lh_bronze SQL endpoint so dbt\n"
     "sees the new rows, then runs this environment's dbt Cloud job and waits for it. The job id and the\n"
     "Key Vault holding the dbt token come from `Files/config/platform.yml`. A failed dbt run fails this\n"
-    "activity, so the pipeline run shows it. Run by pl_ingest_feed after Load bronze.",
+    "activity, so the pipeline run shows it. Each attempt is tracked in `ctl.stage_log`, so a failed\n"
+    "dbt run is retried by the next pipeline run without extracting again. Run by pl_ingest_feed\n"
+    "after Apply records.",
     'feed = "jaffle_orders"\nbatch_id = ""\npipeline_run_id = "manual"\n',
     "import json\n\n"
     "from workbench.notebook import platform\n"
-    "from workbench.runner import transform_with_dbt\n\n"
+    "from workbench.runner import transform_batch\n\n"
     "settings = platform()\n"
     "context = notebookutils.runtime.context\n"
-    "result = transform_with_dbt(\n"
+    "result = transform_batch(\n"
+    "    spark,\n"
     "    settings,\n"
     '    fabric_token=notebookutils.credentials.getToken("pbi"),\n'
     "    dbt_token=(notebookutils.credentials.getSecret(settings.dbt.key_vault_uri, settings.dbt.token_secret)\n"
@@ -123,7 +128,28 @@ TRANSFORM = notebook(
     "print(json.dumps(result, indent=2, default=str))\n",
 )
 
-NOTEBOOKS = {"nb_land_batch": LAND, "nb_load_bronze": LOAD, "nb_transform_dbt": TRANSFORM}
+APPLY = notebook(
+    "Apply records",
+    "Bronze -> current-state target for one batch, when the feed has an `apply` section: checks the\n"
+    "delivery against the matching contract (null keys and ambiguous duplicates are rejected), compares\n"
+    "matched records and MERGEs inserts and changes. Records the counts in `ctl.stage_log`. Skipped for\n"
+    "feeds without an apply section. Run by pl_ingest_feed after Load bronze (docs/patterns.md).",
+    'feed = "jaffle_orders"\nbatch_id = ""\npipeline_run_id = "manual"\n',
+    "import json\n\n"
+    "from workbench.notebook import setup\n"
+    "from workbench.runner import apply_batch\n\n"
+    'if not batch_id:\n    raise ValueError("batch_id is required (normally passed by pl_ingest_feed)")\n'
+    "config, zone = setup(feed, pipeline_run_id)\n"
+    "result = apply_batch(spark, config, zone, batch_id, pipeline_run_id)\n"
+    "print(json.dumps(result, indent=2, default=str))\n",
+)
+
+NOTEBOOKS = {
+    "nb_land_batch": LAND,
+    "nb_load_bronze": LOAD,
+    "nb_apply_records": APPLY,
+    "nb_transform_dbt": TRANSFORM,
+}
 
 
 def notebook_activity(
@@ -195,6 +221,20 @@ PIPELINE = {
                             "0.01:00:00",
                             2,
                         ),
+                        # Retries are safe: replaying a batch changes nothing that's already applied.
+                        notebook_activity(
+                            "Apply records",
+                            "nb_apply_records.Notebook",
+                            "Bronze -> current-state target (match, compare, MERGE). Skips feeds without apply.",
+                            {
+                                "feed": "@pipeline().parameters.feed",
+                                "batch_id": f"@{EXIT}.batch_id",
+                                "pipeline_run_id": "@pipeline().RunId",
+                            },
+                            "0.01:00:00",
+                            2,
+                            depends_on="Load bronze",
+                        ),
                         # No retry: a failed dbt run (e.g. a failing test) needs a fix, not a rerun.
                         notebook_activity(
                             "Transform dbt",
@@ -207,7 +247,7 @@ PIPELINE = {
                             },
                             "0.01:30:00",
                             0,
-                            depends_on="Load bronze",
+                            depends_on="Apply records",
                         ),
                     ],
                     "ifFalseActivities": [],

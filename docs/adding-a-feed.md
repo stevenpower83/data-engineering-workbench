@@ -40,6 +40,37 @@ source host, so the same file works against a mock and a real source.
 | `bronze.strategy` | `workbench.strategies.STRATEGIES` | `append_batch` |
 | `bronze.key` | load evidence (distinct and null counts) | optional |
 
+### Optional: a current-state table
+
+For mutable records (customers, orders, enrolments), add the record-handling sections and the
+pipeline also keeps one row per key. Bronze is unchanged. [patterns.md](patterns.md) explains each
+setting and which combinations are valid.
+
+```yaml
+source:
+  # ... type, uri, format as above
+  contract:
+    delivery: complete              # complete | partial | unknown (default)
+    sequence: [modified_at]         # optional: the source's version order
+    deletes: none                   # none | soft_flag | tombstone
+
+match:
+  keys: [product_id]                # single or composite
+  duplicates: reject                # reject (default) | latest (needs contract.sequence)
+
+compare:
+  mode: row_hash                    # row_hash (default) | columns | always
+  columns: [name, price, status]    # optional; default: every non-key column
+
+apply:
+  mode: upsert
+  table: shop_current.products
+```
+
+Combinations are checked before anything runs; a planned mode (watermark, range, deletes, SCD2)
+fails with "planned, not implemented yet". [`examples/patterns/`](../examples/patterns/) has a
+worked example you can run locally.
+
 ## 2. Add it to an environment
 
 ```yaml
@@ -69,6 +100,10 @@ parameter and the notebooks read its metadata from `lh_bronze/Files/config/feeds
 
 | Strategy | Use when | Rerun behaviour |
 |---|---|---|
-| `append_batch` | every batch is new data (file drops, events) | replaces only that batch's rows (atomic Delta `replaceWhere`) |
+| `append_batch` | every batch is new data (file drops, events) | replaces only that batch's rows (one atomic Delta overwrite of `_batch_id = <batch>`) |
+
+| Apply mode | Use when | Rerun behaviour |
+|---|---|---|
+| `upsert` | consumers want the current version of each record | applying a batch again changes nothing |
 
 Need something else? See [extending.md](extending.md).
