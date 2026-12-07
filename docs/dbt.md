@@ -60,6 +60,8 @@ dbt/
     assert_fct_orders_reconciles_to_bronze.sql
     assert_customer_order_counts_reconcile.sql
     assert_sales_orders_reconcile_by_system.sql
+    assert_northwind_order_dates_plausible.sql
+    assert_northwind_freight_not_negative.sql
 ```
 
 Conventions follow dbt Labs' style guide: `stg_<source>__<entity>`, `fct_`/`dim_` marts, one folder
@@ -73,6 +75,7 @@ per source, and YAML files prefixed with `_`.
 | **Cross-source mart** `fct_sales_orders` | Orders from both systems in one shape, keyed `<source_system>:<order_id>` because each system has its own ids. It has an **enforced contract**: every column's name and type is declared in `_marts__models.yml`, and the model casts each column to that type. A change that renames, drops, adds or retypes a column fails the build (and the `dbt Cloud` check) before it reaches consumers. |
 | **Tests** | `unique` and `not_null` on every primary key; `relationships` from orders to customers; `accepted_values` on order status. |
 | **Reconciliation** | Three singular tests: every order id ever delivered to bronze is in `fct_orders` and nothing extra; `dim_customers` order counts add up to `fct_orders`; `fct_sales_orders` holds exactly each system's staged orders. |
+| **Data quality** | Two singular tests on Northwind orders: order and shipped dates fall between 1990 and today (a null shipped date, an unshipped order, passes), and freight is never negative. Every order's customer existing is the `relationships` test above. All three fail the build: the public dataset has no known gaps on these checks, so none is downgraded to `severity: warn`. |
 
 ![The staging model in dbt Studio, with a passing build](images/screens/06-dbt-studio-model.png)
 
