@@ -59,6 +59,11 @@ models:
       - name: order_date
         data_type: date
         description: The date the order was placed.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
       - name: status
         data_type: varchar(20)
         description: >-
@@ -67,3 +72,24 @@ models:
       - name: source_batch_id
         data_type: varchar(16)
         description: The bronze batch this order's row came from (lineage back to the landed file).
+
+  - name: dim_date
+    description: One row per calendar day, from the first to the last order date in `fct_sales_orders`.
+    columns:
+      - name: date_key
+        description: Primary key, the calendar date. Joins to `fct_sales_orders.order_date`.
+        data_tests:
+          - unique
+          - not_null
+      - name: calendar_year
+        description: Calendar year, e.g. 1997.
+      - name: calendar_quarter
+        description: Calendar quarter, 1 to 4.
+      - name: calendar_month
+        description: Calendar month, 1 to 12.
+      - name: iso_week
+        description: >-
+          ISO 8601 week number, 1 to 53. Days in early January can fall in the previous year's
+          last week, and late December in week 1.
+      - name: day_of_week
+        description: ISO day of week, 1 (Monday) to 7 (Sunday).
