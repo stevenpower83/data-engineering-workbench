@@ -3,6 +3,7 @@
 Serves the v4 payload shape by default, or SAP Gateway's v2 shape with `version="v2"`. Supports the
 query options bounded reads use: `$filter` with `ge`/`gt`/`le`/`lt` terms joined by `and`
 (integers, v4 timestamps or v2 `datetime'…'` literals), `$orderby <col> desc|asc`, `$top`, `$select`.
+Like strict services, `/$count` rejects `$select`, `$orderby`, `$top`, `$skip` and `$expand` (400).
 
     uv run python tests/mocks/odata_server.py          # http://127.0.0.1:8765/odata/Customers
 """
@@ -19,6 +20,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 _TERM = re.compile(r"^\(?\s*(\w+)\s+(ge|gt|le|lt|eq)\s+(.+?)\s*\)?$")
 _OPS = {"ge": operator.ge, "gt": operator.gt, "le": operator.le, "lt": operator.lt, "eq": operator.eq}
+_NOT_ON_COUNT = {"$select", "$orderby", "$top", "$skip", "$expand", "$skiptoken"}
 
 
 def _value(raw):
@@ -76,6 +78,9 @@ class ODataMock:
                 query = {k: v[0] for k, v in parse_qs(url.query).items()}
                 rows = [r for r in mock.rows if _matches(r, query["$filter"])] if "$filter" in query else mock.rows
                 if url.path == f"/odata/{mock.entity_set}/$count":
+                    if set(query) & _NOT_ON_COUNT:  # strict services reject these on $count
+                        self.send_error(400)
+                        return None
                     count = mock.count_override if mock.count_override is not None else len(rows)
                     return self._send(str(count).encode(), "text/plain")
                 if url.path != f"/odata/{mock.entity_set}":
