@@ -372,6 +372,11 @@ EVIDENCE_KEYS = (
     "unchanged",
     "stale",
     "superseded",
+    "deleted",
+    "removed",
+    "window",
+    "checkpoint",
+    "checkpoint_advanced",
     "reason",
 )
 # The run's outcome is the ingestion outcome: Load bronze's when it ran, else Land batch's.

@@ -1,0 +1,29 @@
+# A historical repair: reload one month of Northwind Orders and make the current table match the
+# source for that month exactly (changed rows updated, vanished rows marked deleted). Rows outside
+# the range are never touched, and the watermark feed's checkpoint doesn't move.
+name: northwind_orders_repair
+system: northwind
+
+source:
+  type: odata
+  uri: ${NORTHWIND_ODATA_URL:-https://services.odata.org/V4/Northwind/Northwind.svc}/Orders
+  format: json
+
+extract:
+  mode: range                       # [from, to): explicit, reviewed bounds
+  column: OrderDate
+  from: "1998-04-01T00:00:00Z"
+  to: "1998-05-01T00:00:00Z"
+
+bronze:
+  table: northwind.orders_increments
+  strategy: append_batch
+  key: [OrderID]
+
+match:
+  keys: [OrderID]
+
+apply:
+  mode: range_replace
+  table: northwind_current.orders
+  max_delete_fraction: 0.1

@@ -11,6 +11,10 @@ An extractor moves data from a source to the landing zone. It never knows about 
    - `fingerprint() -> str`: identifies the content *without* reading it all when the source
      allows (headers, a change marker, a watermark). The same content must give the same value.
    - `land(folder: Path) -> LandedFile`: writes the data into `folder` and verifies it.
+   - `extract_modes` and `consistent_snapshot`: what it can retrieve, and whether one delivery is
+     a single consistent read (missing-key deletes depend on it). For `watermark` and `range`, also
+     `high_water_mark(column, kind)` and `windowed(window)`, returning an extractor that reads only
+     that window (`BoundedExtractor` in `extract/__init__.py`; `odata.py` is the example).
 2. Register it in `EXTRACTORS` in `src/workbench/extract/__init__.py`. The feed config accepts
    the new `source.type` automatically.
 3. Add unit tests in `tests/unit/test_<name>.py`. Prefer a real local server or container over

@@ -1,0 +1,27 @@
+# Northwind Orders read incrementally: each run asks only for orders after the last checkpoint.
+# OrderID is the service's ascending key, so it serves as an integer watermark; a modified-at
+# timestamp works the same way (type: timestamp, plus an overlap for late commits).
+name: northwind_orders_watermark
+system: northwind
+
+source:
+  type: odata
+  uri: ${NORTHWIND_ODATA_URL:-https://services.odata.org/V4/Northwind/Northwind.svc}/Orders
+  format: json
+
+extract:
+  mode: watermark                   # rows >= checkpoint, up to the high-water mark captured first
+  column: OrderID
+  type: integer
+
+bronze:
+  table: northwind.orders_increments
+  strategy: append_batch
+  key: [OrderID]
+
+match:
+  keys: [OrderID]
+
+apply:
+  mode: upsert
+  table: northwind_current.orders

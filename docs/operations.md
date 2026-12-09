@@ -91,6 +91,10 @@ select feed, stage, status, attempts, inserted, updated, unchanged, stale, rejec
 from ctl.stage_log order by started_at desc;
 
 select feed, checked_at, outcome, pending_stages from ctl.source_check order by checked_at desc;
+
+-- watermark and range feeds: the window each batch read, and each watermark feed's checkpoint
+select feed, mode, column, lower, upper, batch_id from ctl.extract_window order by recorded_at desc;
+select feed, column, value, batch_id, updated_at from ctl.checkpoint;
 ```
 
 ## Reruns
@@ -103,6 +107,10 @@ select feed, checked_at, outcome, pending_stages from ctl.source_check order by 
 | **Apply records failed** | The current-state table is unchanged (the MERGE is all or nothing). Read the error: a **rejected delivery** (null keys, duplicate keys, a tie on the newest sequence) needs a corrected re-delivery or a change to `match`; a **comparison spec change** needs `compare.on_spec_change: update_all` for one run; **OutOfOrderApply** means an older batch was offered after a newer one. Otherwise rerun the feed: apply resumes for the same batch. |
 | Apply committed but the run failed before recording it | Rerun. The same batch is applied again, every row classifies as unchanged, and the stage is recorded as succeeded. |
 | New source content | A new batch, appended. Apply (if configured) and dbt run after it. |
+| A watermark feed reports `nothing after the checkpoint` | Nothing new at the source (only the high-water mark was read). Rows committed later with an older value are picked up the next time the high-water mark moves, if they fall inside `extract.overlap`. |
+| A watermark batch committed, but the run failed before the checkpoint moved | Rerun. The same window is read, the batch is found applied, and the checkpoint catches up. |
+| Re-extract a period (backfill, repair) | Add a feed with `extract.mode: range` and explicit bounds (e.g. [`northwind_orders_repair`](../feeds/northwind_orders_repair.yml)), with `apply.mode: range_replace` to make the target match the source for that range. It never moves a watermark checkpoint. |
+| Start a watermark feed again from the beginning | Delete its row from `ctl.checkpoint` (a deliberate, manual step). The next run reads everything up to the high-water mark; the row-hash comparison makes the re-read harmless. |
 
 Not handled: two runs of the *same* feed at once. The pipeline's concurrency of 1 prevents it.
 

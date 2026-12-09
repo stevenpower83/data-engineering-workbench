@@ -55,3 +55,54 @@ def test_one_extractor_reads_the_source_once(service, tmp_path):
 def test_rejects_non_http_uris():
     with pytest.raises(ValueError):
         ODataExtractor("ftp://example.test/Customers")
+
+
+ORDERS_V4 = [{"OrderID": i, "ModifiedAt": f"2026-12-0{1 + i % 5}T00:00:00Z", "Total": i * 10} for i in range(1, 31)]
+
+
+@pytest.fixture
+def orders():
+    mock = ODataMock([dict(r) for r in ORDERS_V4], entity_set="Orders", page_size=7).start()
+    yield mock
+    mock.stop()
+
+
+def test_high_water_mark_is_captured_with_one_small_request(orders):
+    extractor = ODataExtractor(orders.url)
+    assert extractor.high_water_mark("OrderID", "integer") == "30"
+    assert extractor.high_water_mark("ModifiedAt", "timestamp") == "2026-12-05T00:00:00Z"
+    assert all("$top=1" in p for p in orders.requests)
+
+
+def test_a_windowed_read_pages_and_counts_inside_the_window(orders, tmp_path):
+    from workbench.extract.window import Window
+
+    windowed = ODataExtractor(orders.url).windowed(Window("OrderID", "integer", "11", "25"))
+    assert [r["OrderID"] for r in windowed.records()] == list(range(11, 26))  # 15 rows over 3 pages
+    windowed.land(tmp_path / "b")  # the $count check uses the same $filter, so it agrees
+    assert any("$count" in p and "$filter" in p for p in orders.requests)
+
+
+def test_a_window_is_combined_with_a_filter_already_in_the_feed_uri(orders):
+    from workbench.extract.window import Window
+
+    extractor = ODataExtractor(orders.url + "?$filter=Total ge 200").windowed(
+        Window("OrderID", "integer", None, "25", upper_inclusive=False)
+    )
+    assert [r["OrderID"] for r in extractor.records()] == list(range(20, 25))
+
+
+def test_v2_services_get_v2_literals():
+    from workbench.extract.window import Window
+
+    rows = [{"ID": i, "Changed": f"/Date({1765238400000 + i * 3600_000})/"} for i in range(10)]
+    mock = ODataMock(rows, entity_set="Items", version="v2").start()
+    try:
+        extractor = ODataExtractor(mock.url)
+        top = extractor.high_water_mark("Changed", "timestamp")
+        assert top == "2025-12-09T09:00:00Z"
+        windowed = extractor.windowed(Window("Changed", "timestamp", "2025-12-09T07:00:00Z", top))
+        assert [r["ID"] for r in windowed.records()] == [7, 8, 9]
+        assert "datetime'2025-12-09T07:00:00'" in windowed.uri.replace("%27", "'")
+    finally:
+        mock.stop()

@@ -167,6 +167,7 @@ record-handling example also need `uv sync --extra spark` and Java 17 (see
 | Resume a failed apply or dbt run without extracting again | ✅ Verified |
 | Deletes: tombstones and missing keys from complete snapshots, with a delete limit | ✅ Verified on local Delta |
 | SCD2 history dated by the source, with late arrivals, tombstones and replay | ✅ Verified on local Delta |
-| Watermark and range extraction, reconciliation ([milestones](docs/patterns.md#planned-increments)) | ⏳ Planned |
+| Watermark and range extraction with checkpoints after commit; range repair (`range_replace`) | ✅ Verified on local Delta and in Fabric |
+| Reconciliation ([milestone 5](docs/patterns.md#planned-increments)) | ⏳ Planned |
 | PostgreSQL source | ⏳ Planned |
 | CD from GitHub Actions with OIDC, then an integration test that reads the tables back | ✅ Verified |

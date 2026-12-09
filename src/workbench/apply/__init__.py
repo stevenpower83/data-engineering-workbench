@@ -5,12 +5,14 @@ per key) for consumers that want the current state. See docs/patterns.md.
 """
 
 from workbench.apply.base import Applier, ApplyOutcome, CompareSpecChanged, DeleteLimitExceeded, RejectedDelivery
+from workbench.apply.range_replace import RangeReplace
 from workbench.apply.scd2 import Scd2History
 from workbench.apply.upsert import CurrentStateUpsert
 
 APPLIERS: dict[str, type[Applier]] = {
     CurrentStateUpsert.name: CurrentStateUpsert,
     Scd2History.name: Scd2History,
+    RangeReplace.name: RangeReplace,
 }
 
 

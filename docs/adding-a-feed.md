@@ -69,9 +69,13 @@ apply:
 ```
 
 For history instead of current state, use `mode: scd2` with one `contract.sequence` column
-([SCD2 history](patterns.md#scd2-history)).
+([SCD2 history](patterns.md#scd2-history)). To read only what changed, add
+`extract: {mode: watermark, column: ModifiedAt, overlap: 10m}`
+([`northwind_orders_watermark`](../feeds/northwind_orders_watermark.yml)); to repair a period,
+`extract: {mode: range, ...}` with `apply.mode: range_replace`
+([`northwind_orders_repair`](../feeds/northwind_orders_repair.yml)).
 
-Combinations are checked before anything runs; a planned mode (watermark, range)
+Combinations are checked before anything runs; a planned mode (CDC)
 fails with "planned, not implemented yet". [`examples/patterns/`](../examples/patterns/) has a
 worked example you can run locally.
 

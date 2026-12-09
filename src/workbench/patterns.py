@@ -21,22 +21,23 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from workbench.extract.window import KINDS, WindowError, behind, canonical, is_after
+
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 STATUS_DOC = "docs/patterns.md#status"
 
 # Implemented values, then values that are designed but not implemented yet.
-EXTRACT_MODES = ("snapshot",)
+EXTRACT_MODES = ("snapshot", "watermark", "range")
 DELIVERIES = ("complete", "partial", "unknown")
 SOURCE_DELETES = ("none", "soft_flag", "tombstone")
 DUPLICATE_POLICIES = ("reject", "latest")
 COMPARE_MODES = ("row_hash", "columns", "always")
 SPEC_CHANGE_POLICIES = ("fail", "update_all")
-APPLY_MODES = ("upsert", "scd2")
+APPLY_MODES = ("upsert", "scd2", "range_replace")
 APPLY_DELETES = ("none", "missing_keys", "tombstone")
 DEFAULT_MAX_DELETE_FRACTION = 0.2
 PLANNED = {
-    "extract.mode": ("watermark", "range", "cdc"),
-    "apply.mode": ("range_replace",),
+    "extract.mode": ("cdc",),
 }
 
 
@@ -56,7 +57,16 @@ class SourceContract:
 
 @dataclass(frozen=True)
 class ExtractConfig:
+    """What to retrieve. snapshot: everything. watermark: rows at or after the last checkpoint (less
+    `overlap`), up to the high-water mark captured before reading. range: rows in [from, to)."""
+
     mode: str = "snapshot"
+    column: str | None = None  # watermark / range: the ordered source column
+    kind: str = "timestamp"  # timestamp | integer (the column's values)
+    overlap: str | int | None = None  # watermark: re-read this far behind the checkpoint (10m; or a count)
+    start: str | None = None  # watermark: lower bound of the first run (default: the beginning)
+    lower: str | None = None  # range: from (inclusive)
+    upper: str | None = None  # range: to (exclusive)
 
 
 @dataclass(frozen=True)
@@ -83,7 +93,8 @@ class ApplyConfig:
     mode: str
     table: str  # schema.table of the current-state target
     deletes: str = "none"  # none | missing_keys (complete, consistent snapshots) | tombstone
-    # missing_keys: refuse a delivery that would delete more than this share of the target's keys.
+    # missing_keys and range_replace: refuse a delivery that would delete more than this share of the
+    # keys in scope (the target's, or the range's).
     max_delete_fraction: float = DEFAULT_MAX_DELETE_FRACTION
 
     @property
@@ -153,9 +164,7 @@ def parse_patterns(raw_source: Mapping, raw_feed: Mapping) -> RecordPatterns:
         flag_column=_names(c["flag_column"], "source.contract.flag_column")[0] if c.get("flag_column") else None,
     )
 
-    e = _mapping(raw_feed.get("extract"), "extract")
-    _unknown_keys(e, ("mode",), "extract")
-    extract = ExtractConfig(mode=_option(e, "mode", EXTRACT_MODES, "snapshot", "extract"))
+    extract = _parse_extract(_mapping(raw_feed.get("extract"), "extract"))
 
     match = None
     if "match" in raw_feed:
@@ -197,12 +206,58 @@ def parse_patterns(raw_source: Mapping, raw_feed: Mapping) -> RecordPatterns:
             deletes=_option(a, "deletes", APPLY_DELETES, "none", "apply"),
             max_delete_fraction=float(fraction),
         )
-        if "max_delete_fraction" in a and apply.deletes != "missing_keys":
-            raise PatternError("apply.max_delete_fraction only applies to deletes: missing_keys")
+        if "max_delete_fraction" in a and apply.deletes != "missing_keys" and apply.mode != "range_replace":
+            raise PatternError("apply.max_delete_fraction only applies to deletes: missing_keys and range_replace")
 
     patterns = RecordPatterns(contract=contract, extract=extract, match=match, compare=compare, apply=apply)
     validate_patterns(patterns)
     return patterns
+
+
+_EXTRACT_KEYS = {
+    "snapshot": ("mode",),
+    "watermark": ("mode", "column", "type", "overlap", "start"),
+    "range": ("mode", "column", "type", "from", "to"),
+}
+
+
+def _parse_extract(e: Mapping) -> ExtractConfig:
+    mode = _option(e, "mode", EXTRACT_MODES, "snapshot", "extract")
+    _unknown_keys(e, _EXTRACT_KEYS[mode], f"extract (mode: {mode})")
+    if mode == "snapshot":
+        return ExtractConfig()
+    column = _names(e.get("column"), "extract.column")
+    if len(column) != 1:
+        raise PatternError(f"extract.mode: {mode} needs extract.column: the one ordered column to bound on")
+    kind = e.get("type", "timestamp")
+    if kind not in KINDS:
+        raise PatternError(f"extract.type must be one of {list(KINDS)}, got {kind!r}")
+
+    def bound(key: str) -> str | None:
+        if e.get(key) is None:
+            return None
+        try:
+            return canonical(kind, e[key])
+        except WindowError as exc:
+            raise PatternError(f"extract.{key}: {exc}") from None
+
+    if mode == "watermark":
+        overlap = e.get("overlap")
+        if overlap is not None:
+            if kind == "integer" and (isinstance(overlap, bool) or not isinstance(overlap, int) or overlap < 0):
+                raise PatternError("extract.overlap for an integer column is a non-negative count")
+            try:
+                behind(kind, "1970-01-02T00:00:00Z" if kind == "timestamp" else "0", overlap)
+            except WindowError as exc:
+                raise PatternError(f"extract.overlap: {exc}") from None
+        return ExtractConfig(mode, column[0], kind, overlap=overlap, start=bound("start"))
+
+    lower, upper = bound("from"), bound("to")
+    if lower is None or upper is None:
+        raise PatternError("extract.mode: range needs extract.from and extract.to (explicit bounds)")
+    if not is_after(kind, upper, lower):
+        raise PatternError(f"extract.to ({upper}) must be after extract.from ({lower})")
+    return ExtractConfig(mode, column[0], kind, lower=lower, upper=upper)
 
 
 def validate_patterns(p: RecordPatterns) -> None:
@@ -242,6 +297,13 @@ def validate_patterns(p: RecordPatterns) -> None:
         problems += _delete_problems(p)
         if p.apply.mode == "scd2":
             problems += _scd2_problems(p, p_compare)
+        if p.apply.mode == "range_replace":
+            if p.extract.mode != "range":
+                problems.append("apply.mode: range_replace needs extract.mode: range (the range it replaces)")
+            if p.apply.deletes != "none":
+                problems.append(
+                    "apply.mode: range_replace already deletes keys missing inside the range; leave apply.deletes unset"
+                )
 
     if problems:
         raise PatternError("; ".join(problems))

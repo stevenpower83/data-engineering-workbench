@@ -7,9 +7,10 @@ import json
 import logging
 import urllib.request
 from pathlib import Path, PurePosixPath
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse
 
 from workbench.extract.http_file import IntegrityError, LandedFile
+from workbench.extract.window import Window, canonical, odata_filter
 
 log = logging.getLogger(__name__)
 MAX_PAGES = 10_000  # a guard against a service that never stops returning next links
@@ -31,16 +32,47 @@ class ODataExtractor:
 
     # Capabilities (docs/patterns.md): pages are separate requests, so records inserted or deleted
     # while paging can shift between pages. A delivery isn't a guaranteed consistent snapshot,
-    # which matters before treating a missing key as a delete.
-    extract_modes = ("snapshot",)
+    # which matters before treating a missing key as a delete. Watermark and range reads add a
+    # $filter on the window (workbench.extract.window), in the service's OData version.
+    extract_modes = ("snapshot", "watermark", "range")
     consistent_snapshot = False
 
-    def __init__(self, uri: str, timeout: int = 60):
+    def __init__(self, uri: str, timeout: int = 60, *, window: Window | None = None, v2: bool | None = None):
         if urlparse(uri).scheme not in ("http", "https"):
             raise ValueError(f"not an http(s) uri: {uri!r}")
-        self.uri = uri
+        self.base_uri = uri
         self.timeout = timeout
+        self.window = window
+        self._v2 = v2
+        self.uri = _with_query(uri, {"$filter": self._filter()}) if window else uri
         self._records: list[dict] | None = None
+
+    # --- bounded reads -----------------------------------------------------------------------
+    def is_v2(self) -> bool:
+        """Whether the service speaks OData v2 (SAP Gateway), from the shape of one record."""
+        if self._v2 is None:
+            payload = self._get(_with_query(self.base_uri, {"$top": "1"}))
+            self._v2 = "value" not in payload
+        return self._v2
+
+    def _filter(self) -> str:
+        assert self.window is not None
+        window = odata_filter(self.window, self.is_v2())
+        existing = dict(parse_qsl(urlparse(self.base_uri).query)).get("$filter")
+        return f"({existing}) and ({window})" if existing and window else (existing or window)
+
+    def high_water_mark(self, column: str, kind: str) -> str | None:
+        """The greatest value of `column` now, captured before reading so the window has a stable top."""
+        payload = self._get(_with_query(self.base_uri, {"$orderby": f"{column} desc", "$top": "1", "$select": column}))
+        self._v2 = "value" not in payload
+        rows, _ = _page(payload)
+        if not rows or rows[0].get(column) is None:
+            return None
+        return canonical(kind, rows[0][column])
+
+    def windowed(self, window: Window) -> ODataExtractor:
+        """The same entity set, read only inside `window`."""
+        return ODataExtractor(self.base_uri, self.timeout, window=window, v2=self.is_v2())
 
     @property
     def entity_set(self) -> str:
@@ -87,7 +119,8 @@ class ODataExtractor:
         return "sha256:" + digest.hexdigest()
 
     def source_count(self) -> int | None:
-        """The service's own count of the entity set (`$count`), or None if it doesn't support it."""
+        """The service's own count of the entity set (`$count`, within the window's $filter if any),
+        or None if it doesn't support it."""
         parsed = urlparse(self.uri)
         count_url = parsed._replace(path=parsed.path.rstrip("/") + "/$count").geturl()
         try:
@@ -110,6 +143,14 @@ class ODataExtractor:
         md5 = hashlib.md5(body).hexdigest()
         log.info("landed %s (%s records, %s bytes, md5 %s)", target.name, len(lines), len(body), md5)
         return LandedFile(path=target, file_name=target.name, bytes=len(body), md5=md5)
+
+
+def _with_query(uri: str, params: dict[str, str]) -> str:
+    """`uri` with query options set (replacing any of the same name), percent-encoded for OData."""
+    parsed = urlparse(uri)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query.update({k: v for k, v in params.items() if v})
+    return parsed._replace(query=urlencode(query, quote_via=quote, safe="$'(),:")).geturl()
 
 
 def _page(payload: dict) -> tuple[list[dict], str | None]:

@@ -375,3 +375,103 @@ def record_check(
         "pipeline_run_id",
         "error",
     ).write.format("delta").mode("append").saveAsTable(table)
+
+
+# --- Extraction windows and checkpoints --------------------------------------------------------
+# A watermark or range batch records the window it read (ctl.extract_window, one row per batch).
+# A watermark feed's checkpoint (ctl.checkpoint, one row per feed) is the upper bound of the last
+# batch whose target commit succeeded. It only moves forward, and only after that commit, so a
+# failure in between re-reads the same window and replays harmlessly. Range batches (backfills,
+# repairs) never touch it.
+
+WINDOW_TABLE = "ctl.extract_window"
+CHECKPOINT_TABLE = "ctl.checkpoint"
+
+
+@dataclass(frozen=True)
+class WindowRecord:
+    batch_id: str
+    feed: str
+    mode: str
+    column: str
+    kind: str
+    lower: str | None
+    upper: str | None
+
+
+class Windows:
+    def __init__(self, spark, window_table: str = WINDOW_TABLE, checkpoint_table: str = CHECKPOINT_TABLE):
+        self.spark = spark
+        self.window_table = window_table
+        self.checkpoint_table = checkpoint_table
+
+    def ensure(self) -> None:
+        for table in (self.window_table, self.checkpoint_table):
+            self.spark.sql(f"CREATE SCHEMA IF NOT EXISTS {table.split('.')[0]}")
+        self.spark.sql(
+            f"CREATE TABLE IF NOT EXISTS {self.window_table} (batch_id STRING NOT NULL, feed STRING NOT NULL, "
+            "mode STRING NOT NULL, column STRING NOT NULL, kind STRING NOT NULL, lower STRING, upper STRING, "
+            "recorded_at TIMESTAMP NOT NULL) USING DELTA"
+        )
+        self.spark.sql(
+            f"CREATE TABLE IF NOT EXISTS {self.checkpoint_table} (feed STRING NOT NULL, column STRING NOT NULL, "
+            "kind STRING NOT NULL, value STRING NOT NULL, batch_id STRING NOT NULL, updated_at TIMESTAMP NOT NULL) "
+            "USING DELTA"
+        )
+
+    def record(self, *, batch_id: str, feed: str, mode: str, window) -> None:
+        """Persist the bounds a batch was read with (replaced if the batch is landed again)."""
+        from delta.tables import DeltaTable
+        from pyspark.sql import functions as F
+
+        row = self.spark.createDataFrame(
+            [(batch_id, feed, mode, window.column, window.kind, window.lower, window.upper)],
+            "batch_id string, feed string, mode string, column string, kind string, lower string, upper string",
+        ).withColumn("recorded_at", F.current_timestamp())
+        (
+            DeltaTable.forName(self.spark, self.window_table)
+            .alias("t")
+            .merge(row.alias("s"), "t.batch_id = s.batch_id")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute()
+        )
+
+    def get(self, batch_id: str) -> WindowRecord | None:
+        from pyspark.sql import functions as F
+
+        rows = self.spark.table(self.window_table).where(F.col("batch_id") == F.lit(batch_id)).limit(1).collect()
+        if not rows:
+            return None
+        row = rows[0].asDict()
+        return WindowRecord(**{k: row[k] for k in WindowRecord.__dataclass_fields__})
+
+    def checkpoint(self, feed: str) -> str | None:
+        from pyspark.sql import functions as F
+
+        rows = self.spark.table(self.checkpoint_table).where(F.col("feed") == F.lit(feed)).limit(1).collect()
+        return rows[0]["value"] if rows else None
+
+    def advance(self, *, feed: str, column: str, kind: str, value: str, batch_id: str) -> bool:
+        """Move the feed's checkpoint to `value` if that's later; return whether it moved."""
+        from delta.tables import DeltaTable
+        from pyspark.sql import functions as F
+
+        from workbench.extract.window import is_after
+
+        current = self.checkpoint(feed)
+        if current is not None and not is_after(kind, value, current):
+            return False
+        row = self.spark.createDataFrame(
+            [(feed, column, kind, value, batch_id)],
+            "feed string, column string, kind string, value string, batch_id string",
+        ).withColumn("updated_at", F.current_timestamp())
+        (
+            DeltaTable.forName(self.spark, self.checkpoint_table)
+            .alias("t")
+            .merge(row.alias("s"), "t.feed = s.feed")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute()
+        )
+        return True
