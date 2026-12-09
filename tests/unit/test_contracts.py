@@ -36,6 +36,7 @@ def test_extractor_contract(name, cls):
     assert inspect.getdoc(cls), "extractors document what they read"
     assert set(cls.extract_modes) <= set(config.EXTRACT_MODES), "extract modes must be implemented ones"
     assert isinstance(cls.consistent_snapshot, bool), "extractors declare whether a delivery is consistent"
+    assert set(cls.reconcile_modes) <= {"keys", "ranges"}, "reconcile modes: keys and/or ranges"
 
 
 def test_strategies_reject_unexpected_batch_ids():

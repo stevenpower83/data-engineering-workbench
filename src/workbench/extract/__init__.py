@@ -24,6 +24,7 @@ class Extractor(Protocol):
 
     extract_modes: tuple[str, ...]
     consistent_snapshot: bool
+    reconcile_modes: tuple[str, ...]  # keys (needs keys()) and/or ranges (needs windowed counts)
 
     def fingerprint(self) -> str: ...
 
@@ -36,6 +37,10 @@ class BoundedExtractor(Extractor, Protocol):
     def high_water_mark(self, column: str, kind: str) -> str | None: ...
 
     def windowed(self, window: Window) -> BoundedExtractor: ...
+
+    def source_count(self) -> int | None: ...
+
+    def keys(self, columns: tuple[str, ...]) -> list[tuple]: ...
 
 
 EXTRACTORS: dict[str, type] = {

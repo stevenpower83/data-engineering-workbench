@@ -31,7 +31,7 @@ A feed without these sections behaves exactly as before: bronze keeps every deli
 | Watermark and bounded-range extraction (OData v4 and v2), checkpoints | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | Range replacement (`apply.mode: range_replace`) | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | Snapshot missing-key deletes, explicit tombstones (`apply.deletes`), with a delete limit | ✅ Implemented; verified on local Delta |
-| All-keys and historical range-count reconciliation | ⏳ Planned (milestone 5) |
+| All-keys and range-count reconciliation, with repair candidates | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | SCD2 history (`apply.mode: scd2`): versions dated by the source, late arrivals, tombstones, replay | ✅ Implemented; verified on local Delta |
 | CDC / delta-token extraction (`extract.mode: cdc`) | ⏳ Extension contract only |
 
@@ -307,7 +307,7 @@ same contracts, after checking that platform's MERGE and transaction behaviour.
 | **Mutable relational records** | snapshot, or watermark on a modified-at column for large sources | business key | row hash | `upsert` | none |
 | **Soft deletes** (a flag column) | as above | business key | row hash (the flag is an attribute) | `upsert` | `deletes: soft_flag`, filtered in dbt |
 | **Delete events** (the source sends a tombstone row) | as above | business key | row hash | `upsert` | `tombstone` |
-| **Hard deletes, no CDC** | complete, consistent snapshot; or watermark plus all-keys reconciliation | business key | row hash | `upsert` | `missing_keys`, only on a validated complete population |
+| **Hard deletes, no CDC** | complete, consistent snapshot; or watermark plus `reconcile.keys` | business key | row hash | `upsert` | `missing_keys`, only on a validated complete population; otherwise reconciliation names delete candidates |
 | **Historical range repairs** | bounded `range` | business key | row hash | `range_replace` | inside the declared range only |
 | **Slowly changing dimensions** | any of the above, with a source sequence | business key | row hash over the tracked attributes | `scd2` | `tombstone` closes the current row |
 
@@ -349,16 +349,47 @@ so they never move the forward checkpoint. Tested in `tests/spark/test_watermark
 |---|---|---|
 | Row counts (landed vs bronze, already enforced) | nothing was lost between landing and bronze | that contents are equal |
 | Key validation (null, duplicate, already enforced) | every record is identifiable | |
-| Source-to-target key sets *(planned)* | which keys are missing on either side | attribute differences |
+| Source-to-target key sets (`reconcile.keys`) | which keys are missing on either side | attribute differences |
 | Business totals or selected attributes (in dbt today: `assert_*_reconciles_*`) | aggregates agree | which row is wrong; offsetting errors |
-| All-current-keys reconciliation *(planned)* | which target keys the source no longer has | anything, if the key read and the data read weren't one snapshot |
-| Historical range counts *(planned)* | which periods need a repair | offsetting inserts and deletes; attribute-only changes |
+| All-current-keys reconciliation (`reconcile.keys`) | which target keys the source no longer has | anything, if the key read and the data read weren't one snapshot |
+| Range counts (`reconcile.ranges`) | which periods need a repair | offsetting inserts and deletes; attribute-only changes |
 
 Equal counts don't prove equal contents. A missing record in a partial extract isn't a delete.
-Two separate source reads may not be the same snapshot. So destructive actions will need a
-validated, complete and correctly scoped population, and an **empty or unexpectedly small
-snapshot will fail** rather than delete the target (a source that really emptied is cleared
-deliberately, by hand).
+Two separate source reads may not be the same snapshot. So destructive actions need a validated,
+complete and correctly scoped population, and an **empty or unexpectedly small snapshot fails**
+rather than deleting the target (a source that really emptied is cleared deliberately, by hand).
+
+### Reconciliation checks
+
+```yaml
+reconcile:
+  keys: true                       # the source's whole key set against the target's live keys
+  ranges:                          # row counts per period, source against target
+    column: OrderDate
+    every: month                   # day | month | year (timestamps); a step for integers
+    from: "1996-07-01T00:00:00Z"
+    to: "1998-06-01T00:00:00Z"
+  fail_on_mismatch: false          # default: record findings, don't fail the run
+```
+
+The pipeline runs it after the batch stages on **every** run of a feed with this section, new
+batch or not (*Reconcile configured* → *Reconcile*), because the point is to catch what
+incremental reads miss. It's non-destructive: each check writes one row to `ctl.reconciliation`
+(counts, mismatches, a sample, and the **limits** above as text), and each difference to
+`ctl.repair_candidate`:
+
+| Candidate | Meaning | Typical repair |
+|---|---|---|
+| `missing_in_target` | the source has a key the target doesn't (or has as deleted) | a range reload, or a snapshot run |
+| `missing_in_source` | the target has a live key the source no longer has | a delete candidate: confirm, then a `missing_keys` snapshot or a `range_replace` of its period |
+| `range_count` | source and target counts differ for a period | `range_replace` of that period |
+
+Live keys exclude rows marked `_is_deleted`, use the current version for SCD2, and only this
+system's keys with `qualify_with_system`. Keys are compared as text, since a JSON source may send
+`10248` where bronze holds `"10248"`. Key reconciliation reads only the key columns (`$select`);
+range counts use one `$count` per period (at most 500 periods). The checks need a source that
+supports them (`reconcile_modes`: OData supports both; an `http_file` object is a whole snapshot,
+where `missing_keys` already covers deletes).
 
 ## Planned increments
 
@@ -367,7 +398,7 @@ deliberately, by hand).
 | 2. Watermark extraction ✅ | `extract.mode: watermark` for OData (`$filter`; PostgreSQL when that source lands): captured upper bound, persisted batch bounds, checkpoint after commit, overlap window | equal-timestamp and late rows are picked up once; a failure between commit and checkpoint replays harmlessly; a backfill leaves the forward checkpoint alone |
 | 3. Range reload ✅ | `extract.mode: range` with explicit bounds; `apply.mode: range_replace` | only rows inside the range change; a key moving across the boundary fails clearly; reruns are idempotent |
 | 4. Deletes ✅ | `apply.deletes: missing_keys` (complete, consistent snapshots only) and `tombstone` | empty and incomplete deliveries are refused; deletes are scoped and counted |
-| 5. Reconciliation | all-keys and range-count reconciliation as checks that produce repair candidates | limits above are reported with the result |
+| 5. Reconciliation ✅ | all-keys and range-count reconciliation as checks that produce repair candidates | limits above are reported with the result |
 | 6. SCD2 ✅ | `apply.mode: scd2` | the history contract ([above](#scd2-history)) holds under replay and late arrivals |
 
 **CDC extension contract.** A CDC or delta-token source supplies an extractor with

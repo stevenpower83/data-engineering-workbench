@@ -355,6 +355,117 @@ def apply_batch(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
     return {"feed": feed.name, "batch_id": batch_id, "outcome": "applied", **evidence}
 
 
+class ReconciliationMismatch(RuntimeError):
+    """A reconciliation check found differences and the feed asks for that to fail the run."""
+
+
+def reconcile_feed(spark, feed: FeedConfig, pipeline_run_id: str) -> dict:
+    """Compare the source with the apply target (feed section `reconcile`); record findings and candidates.
+
+    Non-destructive: candidates go to ctl.repair_candidate for a person, a range reload or a delete
+    policy to act on. Fails only with reconcile.fail_on_mismatch, after recording.
+    """
+    from pyspark.sql import functions as F
+
+    from workbench import reconcile as rc
+    from workbench.apply.base import IS_CURRENT, IS_DELETED, SOURCE_SYSTEM
+    from workbench.apply.range_replace import range_value
+
+    config = feed.patterns.reconcile
+    if config is None or feed.apply is None or feed.patterns.match is None:
+        return {"feed": feed.name, "outcome": "skipped", "reason": "no reconcile section"}
+    extractor = cast(BoundedExtractor, extractor_for(feed.source))
+    target = spark.table(feed.apply.table)
+    live = F.lit(True)
+    if IS_DELETED in target.columns:
+        live = live & ~F.coalesce(F.col(IS_DELETED), F.lit(False))
+    if IS_CURRENT in target.columns:  # scd2: the current version of each key
+        live = live & F.col(IS_CURRENT)
+    if feed.patterns.match.qualify_with_system:
+        live = live & (F.col(SOURCE_SYSTEM) == F.lit(feed.system))
+    target = target.where(live)
+    keys = feed.patterns.match.keys
+    evidence: dict = {"feed": feed.name, "outcome": "reconciled", "target": feed.apply.table, "limits": {}}
+    mismatches = 0
+
+    if config.keys:
+        result = rc.compare_keys(extractor.keys(keys), (tuple(r) for r in target.select(*keys).collect()))
+        candidates = [
+            ("missing_in_target", json.dumps(list(k)), None, None, None, None) for k in result.missing_in_target
+        ]
+        candidates += [
+            ("missing_in_source", json.dumps(list(k)), None, None, None, None) for k in result.missing_in_source
+        ]
+        evidence["keys"] = rc.summary(result)
+        evidence["limits"]["keys"] = rc.LIMITS["keys"]
+        control.record_reconciliation(
+            spark,
+            feed=feed.name,
+            pipeline_run_id=pipeline_run_id,
+            kind="keys",
+            source_count=result.source_keys,
+            target_count=result.target_keys,
+            mismatches=result.mismatches,
+            detail=json.dumps(evidence["keys"]),
+            limits=rc.LIMITS["keys"],
+            candidates=candidates,
+        )
+        mismatches += result.mismatches
+
+    if config.ranges:
+        g = config.ranges
+        from workbench.extract.window import parse_value, periods
+
+        windows = periods(g.kind, g.lower, g.upper, g.every)
+        column = {c.lower(): c for c in target.columns}.get(g.column.lower())
+        if column is None:
+            raise ValueError(f"{feed.apply.table} has no column {g.column} to count periods by")
+        value = range_value(F.col(column), g.kind)
+        counts = target.agg(
+            *[
+                F.sum(
+                    F.when(
+                        (value >= F.lit(parse_value(g.kind, w.lower))) & (value < F.lit(parse_value(g.kind, w.upper))),
+                        1,
+                    ).otherwise(0)
+                ).alias(f"p{i}")
+                for i, w in enumerate(windows)
+            ]
+        ).collect()[0]
+        rows = []
+        for i, w in enumerate(windows):
+            source = extractor.windowed(
+                Window(g.column, g.kind, w.lower, w.upper, upper_inclusive=False)
+            ).source_count()
+            if source is None:
+                raise RuntimeError(f"{feed.source.uri} can't count a range ($count); range reconciliation needs it")
+            rows.append(rc.PeriodCount(w.lower or "", w.upper or "", source, int(counts[f"p{i}"] or 0)))
+        ranged = rc.RangeResult(rows)
+        evidence["ranges"] = rc.summary(ranged)
+        evidence["limits"]["ranges"] = rc.LIMITS["ranges"]
+        control.record_reconciliation(
+            spark,
+            feed=feed.name,
+            pipeline_run_id=pipeline_run_id,
+            kind="ranges",
+            source_count=sum(p.source for p in rows),
+            target_count=sum(p.target for p in rows),
+            mismatches=ranged.mismatches,
+            detail=json.dumps(evidence["ranges"]),
+            limits=rc.LIMITS["ranges"],
+            candidates=[("range_count", None, p.lower, p.upper, p.source, p.target) for p in ranged.mismatched],
+        )
+        mismatches += ranged.mismatches
+
+    evidence["mismatches"] = mismatches
+    log.info("feed %s reconciled against %s: %s difference(s)", feed.name, feed.apply.table, mismatches)
+    if mismatches and config.fail_on_mismatch:
+        raise ReconciliationMismatch(
+            f"{feed.name}: reconciliation found {mismatches} difference(s); see ctl.repair_candidate"
+        )
+    return evidence
+
+
 # Reader options per landed format. JSON values all land as strings: inferring types per batch
 # would let one delivery silently change a column's type. Typing happens in dbt staging.
 READ_OPTIONS: dict[str, dict[str, str]] = {

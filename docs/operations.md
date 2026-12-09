@@ -95,6 +95,12 @@ select feed, checked_at, outcome, pending_stages from ctl.source_check order by 
 -- watermark and range feeds: the window each batch read, and each watermark feed's checkpoint
 select feed, mode, column, lower, upper, batch_id from ctl.extract_window order by recorded_at desc;
 select feed, column, value, batch_id, updated_at from ctl.checkpoint;
+
+-- reconciliation (feeds with a reconcile section): each check, then what would need repair
+select feed, kind, checked_at, source_count, target_count, mismatches from ctl.reconciliation
+order by checked_at desc;
+select feed, kind, key, range_from, range_to, source_count, target_count from ctl.repair_candidate
+where pipeline_run_id = '<run id>';
 ```
 
 ## Reruns
@@ -110,6 +116,7 @@ select feed, column, value, batch_id, updated_at from ctl.checkpoint;
 | A watermark feed reports `nothing after the checkpoint` | Nothing new at the source (only the high-water mark was read). Rows committed later with an older value are picked up the next time the high-water mark moves, if they fall inside `extract.overlap`. |
 | A watermark batch committed, but the run failed before the checkpoint moved | Rerun. The same window is read, the batch is found applied, and the checkpoint catches up. |
 | Re-extract a period (backfill, repair) | Add a feed with `extract.mode: range` and explicit bounds (e.g. [`northwind_orders_repair`](../feeds/northwind_orders_repair.yml)), with `apply.mode: range_replace` to make the target match the source for that range. It never moves a watermark checkpoint. |
+| Reconciliation reports differences | Read `ctl.repair_candidate` for the run. A `range_count` period or `missing_in_target` keys: reload the period with a `range_replace` feed. `missing_in_source` keys are delete candidates: confirm with the source owner first. Set `reconcile.fail_on_mismatch: true` to make differences fail the run (and the failure alert fire). |
 | Start a watermark feed again from the beginning | Delete its row from `ctl.checkpoint` (a deliberate, manual step). The next run reads everything up to the high-water mark; the row-hash comparison makes the re-read harmless. |
 
 Not handled: two runs of the *same* feed at once. The pipeline's concurrency of 1 prevents it.

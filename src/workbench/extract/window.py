@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 KINDS = ("timestamp", "integer")
+PERIODS = ("day", "month", "year")
 _DURATION = re.compile(r"^\s*(\d+)\s*([smhd])\s*$")
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
 _V2_DATE = re.compile(r"^/Date\((-?\d+)([+-]\d{4})?\)/$")
@@ -109,3 +110,27 @@ def odata_filter(window: Window, v2: bool) -> str:
         op = "le" if window.upper_inclusive else "lt"
         terms.append(f"{window.column} {op} {odata_literal(window.kind, window.upper, v2)}")
     return " and ".join(terms)
+
+
+def _next_period(value: datetime, every: str) -> datetime:
+    if every == "day":
+        return value + timedelta(days=1)
+    if every == "month":
+        return value.replace(year=value.year + value.month // 12, month=value.month % 12 + 1)
+    return value.replace(year=value.year + 1)
+
+
+def periods(kind: str, lower: str, upper: str, every, limit: int | None = None) -> list[Window]:
+    """Consecutive [a, b) windows covering [lower, upper): calendar days, months or years (UTC) for
+    timestamps, aligned to `lower`; fixed steps for integers. The last one ends at `upper`."""
+    result: list[Window] = []
+    start, end = parse_value(kind, lower), parse_value(kind, upper)
+    while start < end and (limit is None or len(result) < limit):  # type: ignore[operator]
+        if isinstance(start, int):
+            nxt: datetime | int = start + int(every)
+        else:
+            nxt = _next_period(start, every)
+        stop = nxt if nxt < end else end  # type: ignore[operator]
+        result.append(Window("", kind, canonical(kind, start), canonical(kind, stop), upper_inclusive=False))
+        start = stop
+    return result

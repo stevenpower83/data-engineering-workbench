@@ -12,6 +12,7 @@ Each check returns a list of problems; an empty list means the rule holds.
 | Every __PLACEHOLDER__ in an item is defined in parameter.yml | check_placeholders |
 | Notebooks follow the standard: title, parameters cell, one library call, no outputs | check_notebooks |
 | Pipeline notebook activities reference notebooks in this repo | check_pipelines |
+| Pipeline activity names use only characters Fabric accepts | check_pipelines |
 | Generated definitions are up to date with fabric/generate.py | check_generated |
 """
 
@@ -145,7 +146,27 @@ def check_pipelines(root: Path = FABRIC) -> list[str]:
         for match in re.finditer(r'"notebookId":\s*"([^"]+)"', text):
             if match.group(1) not in notebooks:
                 problems.append(f"{folder.name}: notebookId {match.group(1)[:8]}… is not a notebook in fabric/")
+        # Fabric rejects names with characters such as ( ) ? at publish or run time, not when edited.
+        for name in _activity_names(json.loads(text)):
+            if not ACTIVITY_NAME.fullmatch(name):
+                problems.append(f"{folder.name}: activity name {name!r} may only use letters, digits, spaces, _ and -")
     return problems
+
+
+ACTIVITY_NAME = re.compile(r"[A-Za-z0-9 _-]{1,55}")
+
+
+def _activity_names(node) -> list[str]:
+    names = []
+    if isinstance(node, dict):
+        if "type" in node and "name" in node and isinstance(node["name"], str) and "typeProperties" in node:
+            names.append(node["name"])
+        for value in node.values():
+            names += _activity_names(value)
+    elif isinstance(node, list):
+        for value in node:
+            names += _activity_names(value)
+    return names
 
 
 def check_generated(root: Path = FABRIC) -> list[str]:
