@@ -12,7 +12,11 @@ ROW_HASH = "_row_hash"
 COMPARE_SPEC = "_compare_spec"  # how _row_hash (or the column comparison) was defined
 APPLIED_AT = "_applied_at"
 APPLIED_RUN = "_pipeline_run_id"
-TARGET_METADATA = (APPLIED_BATCH, ROW_HASH, COMPARE_SPEC, APPLIED_AT, APPLIED_RUN)
+# Only on targets of feeds with apply.deletes: a deleted key keeps its row, marked deleted, so the
+# deletion is auditable (_batch_id says which batch deleted it) and a late-arriving older version
+# can't bring it back. Consumers filter on it.
+IS_DELETED = "_is_deleted"
+TARGET_METADATA = (APPLIED_BATCH, ROW_HASH, COMPARE_SPEC, APPLIED_AT, APPLIED_RUN, IS_DELETED)
 
 
 class RejectedDelivery(RuntimeError):
@@ -21,6 +25,10 @@ class RejectedDelivery(RuntimeError):
     def __init__(self, message: str, rejected: int):
         super().__init__(message)
         self.rejected = rejected
+
+
+class DeleteLimitExceeded(RuntimeError):
+    """A delivery would delete more of the target than apply.max_delete_fraction allows. Nothing was written."""
 
 
 class CompareSpecChanged(RuntimeError):
@@ -35,7 +43,7 @@ class ApplyOutcome:
     unchanged: int
     stale: int  # older than the target's version by source.contract.sequence; not applied
     superseded: int  # older versions of a key within this delivery (match.duplicates: latest)
-    deleted: int
+    deleted: int  # keys marked deleted: tombstones, or keys missing from a complete snapshot
     created_table: bool
     compare_spec: str
     added_columns: tuple[str, ...] = ()

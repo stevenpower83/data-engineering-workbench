@@ -159,6 +159,15 @@ def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
     supported = getattr(EXTRACTORS[source_type], "extract_modes", ("snapshot",))
     if patterns.extract.mode not in supported:
         raise ConfigError(f"extract.mode {patterns.extract.mode!r} isn't supported by source type {source_type!r}")
+    if (
+        patterns.apply
+        and patterns.apply.deletes == "missing_keys"
+        and not getattr(EXTRACTORS[source_type], "consistent_snapshot", False)
+    ):
+        raise ConfigError(
+            f"apply.deletes: missing_keys needs a consistent snapshot, and a {source_type!r} delivery isn't one "
+            "(docs/patterns.md#source-contract-what-the-source-promises)"
+        )
     if patterns.apply and patterns.apply.table.lower() == table.lower():
         raise ConfigError("apply.table must differ from bronze.table: bronze keeps every delivery unchanged")
 

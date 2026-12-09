@@ -4,7 +4,7 @@ Bronze keeps every delivery as it arrived; an applier maintains a projection of 
 per key) for consumers that want the current state. See docs/patterns.md.
 """
 
-from workbench.apply.base import Applier, ApplyOutcome, CompareSpecChanged, RejectedDelivery
+from workbench.apply.base import Applier, ApplyOutcome, CompareSpecChanged, DeleteLimitExceeded, RejectedDelivery
 from workbench.apply.upsert import CurrentStateUpsert
 
 APPLIERS: dict[str, type[Applier]] = {
@@ -19,4 +19,12 @@ def applier_for(mode: str) -> Applier:
         raise ValueError(f"unknown apply mode {mode!r}; known: {sorted(APPLIERS)}") from None
 
 
-__all__ = ["APPLIERS", "Applier", "ApplyOutcome", "CompareSpecChanged", "RejectedDelivery", "applier_for"]
+__all__ = [
+    "APPLIERS",
+    "Applier",
+    "ApplyOutcome",
+    "CompareSpecChanged",
+    "DeleteLimitExceeded",
+    "RejectedDelivery",
+    "applier_for",
+]
