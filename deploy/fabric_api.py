@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +24,37 @@ def backoff(attempt: int) -> float:
 
 class FabricError(RuntimeError):
     pass
+
+
+# Keys whose values identify the tenant's resources. In GitHub Actions they're masked in the log,
+# because a public repository's workflow logs are public.
+MASKED_KEYS = {"id", "workspaceId", "capacityId", "itemId", "objectId", "tenantId"}
+
+
+def mask_ids(payload: Any, emit: Any = print) -> None:
+    """Ask GitHub Actions to mask every resource id in a response (no-op outside Actions)."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    stack = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in MASKED_KEYS and isinstance(value, str) and value:
+                    emit(f"::add-mask::{value}")
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+
+
+def token_claims(token: str) -> dict:
+    """The (unverified) claims of a JWT access token; only used to describe who is signed in."""
+    try:
+        body = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except (IndexError, ValueError):
+        return {}
 
 
 class FabricClient:
@@ -47,7 +80,9 @@ class FabricClient:
             try:
                 with urllib.request.urlopen(req, timeout=60) as response:
                     raw = response.read()
-                    return (json.loads(raw) if raw else None), dict(response.headers)
+                    payload = json.loads(raw) if raw else None
+                    mask_ids(payload)
+                    return payload, dict(response.headers)
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode(errors="replace")[:500]
                 if exc.code in RETRYABLE_STATUS and attempt < tries:
@@ -61,6 +96,17 @@ class FabricClient:
                     continue
                 raise FabricError(f"{method} {path} -> network error after {tries} attempt(s): {exc.reason}") from None
         raise AssertionError("unreachable")
+
+    def is_service_principal(self) -> bool:
+        """True when signed in as an app (service principal or managed identity), not a person.
+
+        Delegated (user) tokens carry `scp`; app-only tokens don't. An unreadable token counts as
+        an app, so the cautious path is taken.
+        """
+        self._headers()
+        assert self._token is not None
+        claims = token_claims(self._token)
+        return claims.get("idtyp") == "app" or "scp" not in claims
 
     def get(self, path: str) -> Any:
         return self.request("GET", path)[0]

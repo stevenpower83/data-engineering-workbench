@@ -1,12 +1,13 @@
 name: Deploy to Fabric
 
-# Deploys main to a Fabric workspace, then runs the pipeline as a smoke test.
-# Sign-in uses GitHub OIDC (workload identity federation): no client secret is stored.
-# One-time setup (docs/ci-cd.md): an Entra app registration with a federated credential for
-# this repo's GitHub environment, Contributor on the workspace, the Fabric tenant setting
-# "Service principals can use Fabric APIs", and these GitHub environment variables:
-#   AZURE_CLIENT_ID, AZURE_TENANT_ID, FABRIC_WORKSPACE (and FABRIC_TEST_WORKSPACE for test);
-#   optional dbt step: DBT_CLOUD_HOST, DBT_CLOUD_ACCOUNT_ID, DBT_CLOUD_PROD_JOB_ID, KEY_VAULT_URI.
+# Deploys main to a Fabric workspace, then runs a feed as a smoke test.
+# Sign-in uses GitHub OIDC (workload identity federation): no client secret exists anywhere.
+# One-time setup: docs/ci-cd.md. Tenant values are environment *secrets*, not variables, because
+# this repository's workflow logs are public and secrets are masked in them.
+#   secrets: AZURE_CLIENT_ID, AZURE_TENANT_ID, FABRIC_WORKSPACE (FABRIC_TEST_WORKSPACE for test),
+#            ALERT_EMAIL, ALERT_OUTLOOK_CONNECTION_ID, and for the dbt step DBT_CLOUD_HOST,
+#            DBT_CLOUD_ACCOUNT_ID, DBT_CLOUD_PROD_JOB_ID, KEY_VAULT_URI
+#   variables: DEPLOY_ENABLED=true (switches the job on), DRILL_ORDERS_URI (a public fixture URL)
 on:
   push:
     branches: [main]
@@ -28,25 +29,28 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment || 'lab' }}
     # Skip cleanly until the service principal is configured for this environment.
-    if: vars.AZURE_CLIENT_ID != ''
+    if: vars.DEPLOY_ENABLED == 'true'
     concurrency:
       group: fabric-deploy-${{ inputs.environment || 'lab' }}
       cancel-in-progress: false
     env:
       TARGET: ${{ inputs.environment || 'lab' }}
-      FABRIC_WORKSPACE: ${{ vars.FABRIC_WORKSPACE }}
-      FABRIC_TEST_WORKSPACE: ${{ vars.FABRIC_TEST_WORKSPACE }}
-      DBT_CLOUD_HOST: ${{ vars.DBT_CLOUD_HOST }}
-      DBT_CLOUD_ACCOUNT_ID: ${{ vars.DBT_CLOUD_ACCOUNT_ID }}
-      DBT_CLOUD_PROD_JOB_ID: ${{ vars.DBT_CLOUD_PROD_JOB_ID }}
-      KEY_VAULT_URI: ${{ vars.KEY_VAULT_URI }}
+      FABRIC_WORKSPACE: ${{ secrets.FABRIC_WORKSPACE }}
+      FABRIC_TEST_WORKSPACE: ${{ secrets.FABRIC_TEST_WORKSPACE }}
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+      ALERT_OUTLOOK_CONNECTION_ID: ${{ secrets.ALERT_OUTLOOK_CONNECTION_ID }}
+      DBT_CLOUD_HOST: ${{ secrets.DBT_CLOUD_HOST }}
+      DBT_CLOUD_ACCOUNT_ID: ${{ secrets.DBT_CLOUD_ACCOUNT_ID }}
+      DBT_CLOUD_PROD_JOB_ID: ${{ secrets.DBT_CLOUD_PROD_JOB_ID }}
+      KEY_VAULT_URI: ${{ secrets.KEY_VAULT_URI }}
+      DRILL_ORDERS_URI: ${{ vars.DRILL_ORDERS_URI }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - uses: azure/login@v2
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
       - name: Install
         run: uv sync --locked
