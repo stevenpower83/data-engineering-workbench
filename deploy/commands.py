@@ -103,11 +103,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     workspace = client.workspace(workspace_id)
     capacity_id = workspace.get("capacityId")
     capacity = next((c for c in client.capacities() if c["id"] == capacity_id), None)
-    report(
-        capacity is not None and capacity.get("state") == "Active",
-        f"capacity assigned and active ({capacity['sku'] if capacity else 'none'})",
-        "assign a Fabric (or trial) capacity to the workspace",
-    )
+    if capacity is None and capacity_id and client.is_service_principal():
+        # A service principal sees only capacities it has rights on; the workspace still has one.
+        report(None, "capacity assigned (details not visible to this service principal)")
+    else:
+        report(
+            capacity is not None and capacity.get("state") == "Active",
+            f"capacity assigned and active ({capacity['sku'] if capacity else 'none'})",
+            "assign a Fabric (or trial) capacity to the workspace",
+        )
     try:
         items = client.items(workspace_id)
         report(True, f"can list workspace items ({len(items)} present)")
@@ -137,9 +141,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"  workspace   {env.workspace}" + ("" if workspace_id else "  (missing: run bootstrap)"))
     print(f"  library     de-workbench {_version()} from {_git_revision()}")
     print(f"  spark       {env.spark_size}")
+    skipped = user_bound_items(env, client.is_service_principal())
     print("  items")
     for name, item_type in _repo_items():
-        print(f"    {'update' if (name, item_type) in existing else 'create'}  {name}.{item_type}")
+        action = "skip  " if name in skipped else "update" if (name, item_type) in existing else "create"
+        print(f"    {action}  {name}.{item_type}")
     if env.schedule:
         sch = env.schedule
         state = "enabled" if sch.enabled else "disabled"
@@ -224,6 +230,17 @@ def schedule_body(env: Environment, now: datetime | None = None) -> dict:
     }
 
 
+def user_bound_items(env: Environment, service_principal: bool) -> tuple[str, ...]:
+    """Items a service principal must leave alone, because they use a connection only a person can own.
+
+    Fabric doesn't let an Office 365 Outlook connection be shared with a service principal, and a
+    pipeline runs as whoever last published it. If CI republished pl_run_feeds, the failure alert
+    would stop working. So with an alert configured, a service principal deploys everything except
+    pl_run_feeds and its schedule; a person deploys those (`deploy` from a laptop).
+    """
+    return (RUN_FEEDS,) if service_principal and env.alert else ()
+
+
 def _apply_schedule(client: FabricClient, workspace_id: str, env: Environment) -> None:
     pipeline_id = client.item_id(workspace_id, RUN_FEEDS, "DataPipeline")
     if pipeline_id is None:
@@ -257,11 +274,16 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     if workspace_id is None:
         print(f"workspace '{env.workspace}' not found; run `uv run python -m deploy bootstrap --env {env.name}`")
         return 1
+    skipped = user_bound_items(env, client.is_service_principal())
+    for name in skipped:
+        print(f"  {name}: left as is (its failure alert uses an Outlook connection a service principal can't use;")
+        print("    deploy it as a person, see docs/ci-cd.md#what-ci-leaves-to-a-person)")
 
     if getattr(args, "config_only", False):
         print(f"Uploading feed metadata and platform settings to '{env.workspace}' [{env.name}] (items unchanged)")
         _upload_feeds(env)
-        _apply_schedule(client, workspace_id, env)
+        if not skipped:
+            _apply_schedule(client, workspace_id, env)
         return 0
 
     revision = _git_revision()
@@ -276,10 +298,12 @@ def cmd_deploy(args: argparse.Namespace) -> int:
             repository_directory=str(build.fabric),
             item_type_in_scope=ITEM_TYPES,
             token_credential=credential,
-        )
+        ),
+        item_name_exclude_regex=f"^({'|'.join(skipped)})$" if skipped else None,
     )
     _upload_feeds(env)
-    _apply_schedule(client, workspace_id, env)
+    if not skipped:
+        _apply_schedule(client, workspace_id, env)
     print(f"deployed {revision} to '{env.workspace}'")
     return 0
 
