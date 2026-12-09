@@ -378,13 +378,18 @@ EVIDENCE_KEYS = (
 OUTCOME_ACTIVITIES = ("Load bronze", "Land batch")
 
 
-def _print_run(client: FabricClient, workspace_id: str, job: dict) -> str | None:
-    """Print a pipeline run's activities and the evidence each notebook returned; return the outcome."""
+def _print_run(client: FabricClient, workspace_id: str, job: dict, evidence: dict | None = None) -> str | None:
+    """Print a pipeline run's activities and the evidence each notebook returned; return the outcome.
+
+    Pass `evidence` to also collect each succeeded activity's exit value, keyed by activity name.
+    """
     print(f"  run {job['status']:<10} {job.get('startTimeUtc', '')[:19]} -> {(job.get('endTimeUtc') or '')[:19]}")
-    return _print_activities(client, workspace_id, job["id"])
+    return _print_activities(client, workspace_id, job["id"], evidence=evidence)
 
 
-def _print_activities(client: FabricClient, workspace_id: str, run_id: str, indent: str = "    ") -> str | None:
+def _print_activities(
+    client: FabricClient, workspace_id: str, run_id: str, indent: str = "    ", evidence: dict | None = None
+) -> str | None:
     now = datetime.now(timezone.utc)
     window = ((now - timedelta(days=7)).isoformat(), (now + timedelta(hours=1)).isoformat())
     outcomes: dict[str, str] = {}
@@ -403,12 +408,55 @@ def _print_activities(client: FabricClient, workspace_id: str, run_id: str, inde
         exit_value = (output.get("result") or {}).get("exitValue")
         if exit_value and activity["status"] == "Succeeded":
             result = json.loads(exit_value)
+            if evidence is not None:
+                evidence[activity["activityName"]] = result
             if "outcome" in result:
                 outcomes[activity["activityName"]] = result["outcome"]
             print(f"{indent}    {json.dumps({k: result[k] for k in EVIDENCE_KEYS if k in result})}")
         if activity["status"] == "Failed":
             print(f"{indent}    {(activity.get('error') or {}).get('message', '')[:400]}")
     return next((outcomes[name] for name in OUTCOME_ACTIVITIES if name in outcomes), None)
+
+
+# --- verify ----------------------------------------------------------------------------------
+def cmd_verify(args: argparse.Namespace) -> int:
+    """Run one feed end to end, then check the control tables and bronze agree with the run."""
+    from deploy.verify import assess, read_facts
+
+    env = load_environment(args.env)
+    if args.feed not in env.feeds:
+        print(f"feed '{args.feed}' is not deployed to '{env.name}' (feeds: {', '.join(env.feeds)})")
+        return 1
+    feed = parse_feed(render_feed(args.feed))
+    credential = _credential()
+    client = FabricClient(credential)
+    workspace_id = client.workspace_id(env.workspace)
+    pipeline_id = workspace_id and client.item_id(workspace_id, PIPELINE, "DataPipeline")
+    if not workspace_id or not pipeline_id:
+        print(f"{PIPELINE} not found in '{env.workspace}'; deploy first")
+        return 1
+
+    print(f"Verifying feed '{args.feed}' end to end in '{env.workspace}' ...")
+    job = client.run_pipeline(workspace_id, pipeline_id, {"feed": args.feed})
+    evidence: dict[str, dict] = {}
+    outcome = _print_run(client, workspace_id, job, evidence)
+    if job["status"] != "Completed":
+        print(f"run failed: {(job.get('failureReason') or {}).get('message', '')[:400]}")
+        return 1
+    facts = read_facts(env.workspace, LAKEHOUSE, feed, job["id"], credential)
+    print(f"  read back from OneLake: source check {[c['outcome'] for c in facts.checks]},")
+    print(
+        f"    batch {(facts.batch or {}).get('status')}, {facts.bronze_rows} bronze row(s) in the batch"
+        + (f", {facts.current_rows} current row(s) for {facts.current_keys} key(s)" if feed.apply else "")
+        + (f", stages {sorted((k, v['status']) for k, v in facts.stages.items())}" if facts.stages else "")
+    )
+    problems = assess(feed, evidence, facts, transform_configured=env.dbt is not None)
+    for problem in problems:
+        print(f"{FAIL} {problem}")
+    if problems:
+        return 1
+    print(f"verified: run outcome '{outcome}', control tables and bronze agree")
+    return 0
 
 
 # --- status ----------------------------------------------------------------------------------

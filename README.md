@@ -124,6 +124,7 @@ uv run python -m deploy plan      # shows what will be created (read-only)
 uv run python -m deploy deploy    # builds the library, publishes items, uploads feed config
 uv run python -m deploy run --feed jaffle_orders   # one feed
 uv run python -m deploy run                        # every scheduled feed (what the schedule runs)
+uv run python -m deploy verify --feed northwind_customers   # run, then check the tables agree
 uv run python -m deploy status    # recent runs, each step's evidence
 ```
 

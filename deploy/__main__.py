@@ -19,6 +19,10 @@ COMMANDS = {
         commands.cmd_run,
         "run one feed (pl_ingest_feed), or all scheduled feeds (pl_run_feeds), and print the evidence",
     ),
+    "verify": (
+        commands.cmd_verify,
+        "run one feed end to end, then check the control tables and bronze agree with the run",
+    ),
     "status": (commands.cmd_status, "show recent pipeline runs with activities and evidence (read-only)"),
 }
 
@@ -43,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
                 action="store_true",
                 help="show pl_run_feeds runs (all feeds) instead of single-feed runs",
             )
+        if name == "verify":
+            p.add_argument("--feed", required=True, help="feed name (a file in feeds/)")
         if name == "run":
             p.add_argument(
                 "--feed", help="feed name (a file in feeds/); omit to run pl_run_feeds (the scheduled feeds)"

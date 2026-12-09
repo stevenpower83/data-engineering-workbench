@@ -13,7 +13,13 @@ spark = ["pyspark>=3.5,<3.6", "delta-spark>=3.2,<3.3"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "types-PyYAML", "pre-commit>=4", "pyarrow>=15"]
-deploy = ["fabric-cicd>=1.4", "azure-identity>=1.17", "azure-storage-file-datalake>=12.16"]
+deploy = [
+    "fabric-cicd>=1.4",
+    "azure-identity>=1.17",
+    "azure-storage-file-datalake>=12.16",
+    "deltalake>=0.25",
+    "pyarrow>=15",
+]
 
 [tool.uv]
 default-groups = ["dev", "deploy"]

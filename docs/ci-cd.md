@@ -5,7 +5,7 @@
 | Workflow | When | What |
 |---|---|---|
 | [`ci.yml`](../.github/workflows/ci.yml) | Every pull request and push to `main` | ruff, mypy, repository rules, unit tests, wheel build, and a smoke test of the wheel in a clean environment |
-| [`deploy.yml`](../.github/workflows/deploy.yml) | Push to `main` (when deployable files change), or run manually for `lab` / `test` | `doctor` → `plan` → `deploy` → `run` smoke test |
+| [`deploy.yml`](../.github/workflows/deploy.yml) | Push to `main` (when deployable files change), or run manually for `lab` / `test` | `doctor` → `plan` → `deploy` → `verify` integration test |
 | dbt Cloud CI job | Every pull request | Builds and tests the changed dbt models in a temporary schema, then reports a `dbt Cloud` check (see [dbt.md](dbt.md)) |
 
 ## Protecting `main`
@@ -62,6 +62,27 @@ uv run python -m deploy deploy --env lab
 
 The scheduled run then invokes `pl_ingest_feed`, which CI keeps current. Without an alert,
 CI deploys everything, schedule included.
+
+## Integration test
+
+After each deploy, `deploy verify --feed northwind_customers` runs the feed through
+`pl_ingest_feed`, then reads the results straight from OneLake with
+[delta-rs](https://delta-io.github.io/delta-rs/), without trusting the notebooks' own evidence.
+It fails unless:
+
+- the run wrote exactly one `ctl.source_check` row, it isn't `failed`, and its batch is the one
+  *Land batch* reported;
+- the batch is `succeeded` in `ctl.batch_log`, and bronze holds exactly `rows_loaded` rows with
+  that batch id, none with a null key (and as many as *Load bronze* reported, if it ran);
+- for a feed with an apply stage: `apply` succeeded in `ctl.stage_log`, the current-state table
+  has one row per key and no null keys, and *Apply records*' inserted, updated, unchanged, stale
+  and superseded counts add up to the batch;
+- with dbt configured: the batch's `transform` stage, if recorded, succeeded, and is recorded
+  whenever *Transform dbt* ran.
+
+The sources are public samples that rarely change, so a CI run usually takes the `no_change`
+path, which re-checks the batch already loaded. New-batch, rejected and replayed deliveries are
+covered by the Spark tests (`tests/spark`); the rules themselves by `tests/unit/test_deploy_verify.py`.
 
 ## Good practice built in
 
