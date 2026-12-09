@@ -150,12 +150,26 @@ class FabricClient:
     def spark_settings(self, workspace_id: str) -> dict:
         return self.get(f"/workspaces/{workspace_id}/spark/settings")
 
-    def enable_pipeline_high_concurrency(self, workspace_id: str) -> None:
-        self.request(
-            "PATCH",
-            f"/workspaces/{workspace_id}/spark/settings",
-            {"highConcurrency": {"notebookPipelineRunEnabled": True}},
-        )
+    def enable_pipeline_high_concurrency(self, workspace_id: str) -> bool:
+        """Turn on high concurrency for pipeline notebooks; return True if it had to change.
+
+        Changing workspace Spark settings needs the Admin role, so it's only attempted when the
+        setting is off. A Contributor (such as the CI service principal) can deploy once it's on.
+        """
+        if self.spark_settings(workspace_id).get("highConcurrency", {}).get("notebookPipelineRunEnabled"):
+            return False
+        try:
+            self.request(
+                "PATCH",
+                f"/workspaces/{workspace_id}/spark/settings",
+                {"highConcurrency": {"notebookPipelineRunEnabled": True}},
+            )
+        except FabricError as exc:
+            raise FabricError(
+                f"high concurrency for pipeline notebooks is off and couldn't be enabled ({exc}); "
+                "a workspace Admin can enable it once, or run `deploy` as an Admin"
+            ) from None
+        return True
 
     # --- pipeline runs ----------------------------------------------------------------------
     def run_pipeline(
