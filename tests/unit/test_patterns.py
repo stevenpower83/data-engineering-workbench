@@ -94,9 +94,7 @@ def test_invalid_combinations_fail_before_any_work(sections, contract, message):
 @pytest.mark.parametrize(
     "sections",
     [
-        "extract: {mode: watermark}",
         "extract: {mode: cdc}",
-        UPSERT.replace("upsert,", "range_replace,"),
     ],
 )
 def test_planned_features_are_not_accepted_as_working_configuration(sections):
@@ -176,6 +174,66 @@ def test_scd2_with_one_sequence_column():
 def test_scd2_needs_a_single_source_sequence(sections, contract, message):
     with pytest.raises(ConfigError, match=message):
         feed(sections, contract)
+
+
+def odata_feed(sections: str, contract: str = ""):
+    text = BASE.format(sections=sections, contract=contract).replace("http_file", "odata").replace("parquet", "json")
+    return parse_feed(text, env={})
+
+
+def test_watermark_extraction():
+    f = odata_feed("extract: {mode: watermark, column: ModifiedAt, overlap: 10m, start: '2026-01-01T10:00:00+10:00'}")
+    e = f.patterns.extract
+    assert (e.mode, e.column, e.kind, e.overlap, e.start) == (
+        "watermark",
+        "ModifiedAt",
+        "timestamp",
+        "10m",
+        "2026-01-01T00:00:00Z",
+    )
+    assert (
+        odata_feed("extract: {mode: watermark, column: OrderID, type: integer, overlap: 5}").patterns.extract.overlap
+        == 5
+    )
+
+
+def test_range_extraction_with_range_replace():
+    f = odata_feed(
+        "extract: {mode: range, column: OrderDate, from: '1997-01-01T00:00:00Z', to: '1998-01-01T00:00:00Z'}\n"
+        + UPSERT.replace("upsert,", "range_replace, max_delete_fraction: 0.5,")
+    )
+    assert (f.patterns.extract.lower, f.patterns.extract.upper) == ("1997-01-01T00:00:00Z", "1998-01-01T00:00:00Z")
+    assert f.apply.mode == "range_replace" and f.apply.max_delete_fraction == 0.5
+
+
+RANGE = "extract: {mode: range, column: OrderID, type: integer, from: 1, to: 100}\n"
+
+
+@pytest.mark.parametrize(
+    "sections, message",
+    [
+        ("extract: {mode: watermark}", "needs extract.column"),
+        ("extract: {mode: watermark, column: [a, b]}", "the one ordered column"),
+        ("extract: {mode: watermark, column: c, type: text}", "extract.type must be one of"),
+        ("extract: {mode: watermark, column: c, overlap: soon}", "extract.overlap"),
+        ("extract: {mode: watermark, column: c, type: integer, overlap: 5m}", "non-negative count"),
+        ("extract: {mode: watermark, column: c, start: '2026-01-01'}", "no time zone"),
+        ("extract: {mode: watermark, column: c, from: 1}", "unknown settings"),
+        ("extract: {mode: range, column: c, from: '2026-01-01T00:00:00Z'}", "needs extract.from and extract.to"),
+        ("extract: {mode: range, column: c, type: integer, from: 5, to: 5}", "must be after"),
+        ("extract: {mode: snapshot, column: c}", "unknown settings"),
+        (UPSERT.replace("upsert,", "range_replace,"), "needs extract.mode: range"),
+        (RANGE + UPSERT.replace("upsert,", "range_replace, deletes: tombstone,"), "leave apply.deletes unset"),
+    ],
+)
+def test_bounded_extraction_needs_complete_settings(sections, message):
+    with pytest.raises(ConfigError, match=message):
+        odata_feed(sections)
+
+
+def test_bounded_extraction_needs_a_source_that_supports_it():
+    with pytest.raises(ConfigError, match="isn't supported by source type 'http_file'"):
+        feed("extract: {mode: watermark, column: c}")
 
 
 def test_soft_delete_flag_is_a_declared_source_capability():

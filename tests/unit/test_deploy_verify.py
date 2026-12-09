@@ -86,3 +86,8 @@ def test_a_consistent_apply_passes():
 def test_apply_disagreements_are_reported(facts, evidence, message):
     problems = assess(CUSTOMERS, evidence, facts, transform_configured=True)
     assert any(message in p for p in problems), problems
+
+
+def test_a_watermark_with_nothing_new_has_no_batch_to_check():
+    facts = RunFacts(checks=[{**CHECK, "outcome": "no_change", "batch_id": None}])
+    assert assess(ORDERS, {"Land batch": {"outcome": "skipped"}}, facts, transform_configured=True) == []

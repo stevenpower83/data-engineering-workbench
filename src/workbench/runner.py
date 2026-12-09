@@ -18,13 +18,15 @@ import logging
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
+from typing import cast
 
 from workbench import control, fabric
 from workbench.apply import RejectedDelivery, applier_for
 from workbench.audit import BATCH_ID, add_audit_columns
 from workbench.config import FeedConfig, PlatformConfig, SourceConfig
 from workbench.dbt_cloud import DbtCloudClient
-from workbench.extract import EXTRACTORS, Extractor
+from workbench.extract import EXTRACTORS, BoundedExtractor, Extractor
+from workbench.extract.window import Window, behind, is_after
 from workbench.identity import batch_id as make_batch_id
 from workbench.landing import MANIFEST_NAME, LandingZone, Manifest
 from workbench.strategies import strategy_for
@@ -61,14 +63,72 @@ def pending_stages(spark, feed: FeedConfig, batch_id: str, transform_configured:
     return pending
 
 
+def plan_window(windows: control.Windows, feed: FeedConfig, extractor: BoundedExtractor) -> Window | None:
+    """The slice a watermark or range feed reads this run; None when a watermark has nothing new.
+
+    watermark: from the checkpoint (less the overlap, which re-reads rows a late commit put behind
+    it; the row-hash comparison makes re-reads harmless) up to the high-water mark captured now,
+    before reading, so rows committed during the read wait for the next run. Nothing new when the
+    high-water mark hasn't moved past the checkpoint.
+    range: the configured [from, to).
+    """
+    e = feed.patterns.extract
+    assert e.column is not None
+    if e.mode == "range":
+        return Window(e.column, e.kind, e.lower, e.upper, upper_inclusive=False)
+    top = extractor.high_water_mark(e.column, e.kind)
+    checkpoint = windows.checkpoint(feed.name)
+    if top is None or (checkpoint is not None and not is_after(e.kind, top, checkpoint)):
+        log.info("feed %s: high-water mark %s, checkpoint %s; nothing new", feed.name, top, checkpoint)
+        return None
+    lower = behind(e.kind, checkpoint, e.overlap) if checkpoint is not None else e.start
+    return Window(e.column, e.kind, lower, top)
+
+
+def advance_checkpoint(spark, feed: FeedConfig, batch_id: str) -> bool:
+    """After a watermark batch's target commit: move the feed's checkpoint to the batch's upper bound."""
+    if feed.patterns.extract.mode != "watermark":
+        return False
+    windows = control.Windows(spark)
+    windows.ensure()
+    record = windows.get(batch_id)
+    if record is None or record.upper is None:
+        return False
+    moved = windows.advance(
+        feed=feed.name, column=record.column, kind=record.kind, value=record.upper, batch_id=batch_id
+    )
+    if moved:
+        log.info("feed %s: checkpoint advanced to %s (batch %s)", feed.name, record.upper, batch_id)
+    return moved
+
+
 def land_batch(
     spark, feed: FeedConfig, zone: LandingZone, pipeline_run_id: str, transform_configured: bool = False
 ) -> dict:
     registry = control.BatchRegistry(spark)
     registry.ensure()
     extractor = extractor_for(feed.source)
+    mode = feed.patterns.extract.mode
+    windows = window = None
+    identity = feed.source.uri
 
     try:
+        if mode != "snapshot":
+            windows = control.Windows(spark)
+            windows.ensure()
+            window = plan_window(windows, feed, cast(BoundedExtractor, extractor))
+            if window is None:
+                control.record_check(spark, feed=feed.name, outcome=control.NO_CHANGE, pipeline_run_id=pipeline_run_id)
+                return {
+                    "feed": feed.name,
+                    "outcome": "skipped",
+                    "reason": "nothing after the checkpoint",
+                    "checkpoint": windows.checkpoint(feed.name),
+                    "pipeline_run_id": pipeline_run_id,
+                }
+            extractor = cast(BoundedExtractor, extractor).windowed(window)  # config checked extract_modes
+            if mode == "range":  # the range is part of what was asked for: another range is another batch
+                identity = f"{feed.source.uri}#{window.describe()}"
         fingerprint = extractor.fingerprint()
     except Exception as exc:
         control.record_check(
@@ -79,7 +139,7 @@ def land_batch(
             error=f"source check: {exc}",
         )
         raise
-    bid = make_batch_id(feed.name, feed.source.uri, fingerprint)
+    bid = make_batch_id(feed.name, identity, fingerprint)
     log.info("feed %s: fingerprint %s -> batch %s", feed.name, fingerprint, bid)
     result = {
         "feed": feed.name,
@@ -88,10 +148,14 @@ def land_batch(
         "source_fingerprint": fingerprint,
         "pipeline_run_id": pipeline_run_id,
     }
+    if window is not None:
+        result["window"] = window.describe()
 
     existing = registry.get(bid)
     if existing and existing.status == control.SUCCEEDED:
         pending = pending_stages(spark, feed, bid, transform_configured)
+        if not pending:  # a crash after the commit, before the checkpoint: catch it up now
+            advance_checkpoint(spark, feed, bid)
         outcome = control.RESUMED_DOWNSTREAM if pending else control.NO_CHANGE
         control.record_check(
             spark,
@@ -128,6 +192,8 @@ def land_batch(
         bronze_table=feed.bronze.table,
         pipeline_run_id=pipeline_run_id,
     )
+    if windows is not None and window is not None:
+        windows.record(batch_id=bid, feed=feed.name, mode=mode, window=window)
     try:
         if zone.local_path(f"{folder}/{MANIFEST_NAME}").exists():
             log.info("batch %s already landed in %s (manifest present); reusing", bid, folder)
@@ -197,6 +263,8 @@ def load_bronze(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
     except Exception as exc:
         registry.mark(batch_id, control.FAILED, error=f"bronze: {exc}")
         raise
+    if feed.apply is None:  # bronze is the target: its commit is what the checkpoint follows
+        advance_checkpoint(spark, feed, batch_id)
     log.info("batch %s loaded to %s: %s rows", batch_id, feed.bronze.table, source_rows)
     return {
         "feed": feed.name,
@@ -275,6 +343,9 @@ def apply_batch(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
             {"compare_spec": outcome.compare_spec, "superseded": outcome.superseded, "removed": outcome.removed}
         ),
     )
+    # Only after the stage is recorded: if this fails, the next run re-reads the same window, finds
+    # the batch applied, and catches the checkpoint up (land_batch).
+    evidence["checkpoint_advanced"] = advance_checkpoint(spark, feed, batch_id)
     log.info(
         "batch %s applied to %s: %s",
         batch_id,

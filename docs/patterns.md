@@ -28,8 +28,8 @@ A feed without these sections behaves exactly as before: bronze keeps every deli
 | Row-hash (rowhash-v1), selected-column and always-update comparison | ✅ Implemented |
 | Current-state upsert (SCD1) into a Delta table, replay-safe, with counts | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | Separate stage tracking (`ctl.stage_log`), resume of a failed apply or dbt run, source-check log | ✅ Implemented; verified in the Fabric lab |
-| Watermark and bounded-range extraction, checkpoints | ⏳ Planned (milestone 2) |
-| Range replacement (`apply.mode: range_replace`) | ⏳ Planned (milestone 3) |
+| Watermark and bounded-range extraction (OData v4 and v2), checkpoints | ✅ Implemented; verified on local Delta and in the Fabric lab |
+| Range replacement (`apply.mode: range_replace`) | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | Snapshot missing-key deletes, explicit tombstones (`apply.deletes`), with a delete limit | ✅ Implemented; verified on local Delta |
 | All-keys and historical range-count reconciliation | ⏳ Planned (milestone 5) |
 | SCD2 history (`apply.mode: scd2`): versions dated by the source, late arrivals, tombstones, replay | ✅ Implemented; verified on local Delta |
@@ -71,10 +71,35 @@ consistent snapshot. That distinction decides whether missing-key deletes are ev
 
 ### Extract: what to retrieve
 
-`extract.mode: snapshot` (the default) retrieves everything at the source location. It's the only
-implemented mode; `watermark`, `range` and `cdc` are planned. Ordinary watermark extraction is not
-log-based CDC: it can't see hard deletes or rows changed without moving the watermark, and the
-docs and config keep the two apart.
+```yaml
+extract:
+  mode: watermark          # snapshot (default) | watermark | range | cdc (planned)
+  column: ModifiedAt       # one ordered source column
+  type: timestamp          # timestamp (UTC) | integer
+  overlap: 10m             # watermark: re-read this far behind the checkpoint (a count for integers)
+  start: "2026-01-01T00:00:00Z"   # watermark: where the first run starts (default: the beginning)
+  # range instead:  from: "1998-04-01T00:00:00Z"   to: "1998-05-01T00:00:00Z"   ([from, to))
+```
+
+- **snapshot** retrieves everything at the source location.
+- **watermark** reads rows at or after the feed's checkpoint (less `overlap`), up to a
+  **high-water mark captured before reading**, so rows committed during the read wait for the next
+  run instead of being half-read. When the high-water mark hasn't moved past the checkpoint, the
+  run records `no_change` after one small request. The bounds of each batch are stored
+  (`ctl.extract_window`), and the checkpoint (`ctl.checkpoint`) moves only **after the target
+  commit** (the apply stage, or bronze for a feed without `apply`), and only forward. A failure in
+  between re-reads the same window, finds the batch already applied, and catches the checkpoint up.
+  The lower bound is inclusive, so rows sharing the checkpoint's value are re-read rather than lost;
+  `overlap` extends that to late commits with slightly older values. Re-read rows classify as
+  unchanged, so they're never duplicated.
+- **range** reads an explicit, reviewed `[from, to)`: a backfill or a repair. The range is part of
+  the batch identity, it has its own state, and it never moves a watermark checkpoint.
+
+OData sources support all three (the window becomes a `$filter`, in v4 or v2/SAP literal syntax,
+combined with any filter already in the feed URI, and the `$count` check uses the same filter).
+`http_file` is a whole object, so snapshot only. Ordinary watermark extraction is not log-based CDC:
+it can't see hard deletes or rows changed without moving the watermark. Pair it with tombstones,
+reconciliation or a periodic snapshot for deletes.
 
 ### Match: which records are the same entity
 
@@ -141,10 +166,10 @@ only ever compares two versions of the same key, so a collision could at worst m
 
 ```yaml
 apply:
-  mode: upsert                         # upsert | scd2 | range_replace (planned)
+  mode: upsert                         # upsert | scd2 | range_replace
   table: sis_current.enrolments        # must differ from bronze.table
   deletes: none                        # none (default) | missing_keys | tombstone
-  max_delete_fraction: 0.2             # missing_keys only: refuse to delete more than this share
+  max_delete_fraction: 0.2             # missing_keys, range_replace: refuse to delete more than this share
 ```
 
 `upsert` keeps **one row per key**: new keys are inserted, changed matches updated, unchanged
@@ -173,6 +198,24 @@ Both kinds are part of the batch's single MERGE (`WHEN NOT MATCHED BY SOURCE` fo
 so they commit atomically with the inserts and updates, and `deleted` is counted in the evidence
 and in `ctl.stage_log`. Replaying the batch deletes nothing more. When a refused delivery is
 genuine (the source really dropped that many records), raise `max_delete_fraction` for one run.
+
+### Range replacement
+
+`apply.mode: range_replace` (with `extract.mode: range`) makes the target's rows **inside the range**
+match the delivery: new keys inserted, changed ones updated, live keys the source no longer has in
+that range marked deleted (`_is_deleted`, as with other deletes). Rows outside the range are never
+touched, and rerunning the range changes nothing.
+
+| Guard | Why |
+|---|---|
+| A delivery row outside `[from, to)` rejects the delivery | the delivery must be exactly the declared range |
+| A delivered key the target holds *outside* the range rejects the delivery | the key moved across the boundary; replacing one side would leave the other wrong. Reload a range covering both |
+| An empty delivery is refused; deleting more than `max_delete_fraction` of the range's live keys is refused | a failed or partial read mustn't empty a period |
+
+Use a range column that doesn't change for a key (an order date, an event time). The reverse move,
+a key leaving the range, can't be seen from inside it and looks like a delete, which
+`max_delete_fraction` bounds. Range values are compared as timestamps or integers, whether they
+landed typed or as JSON strings (ISO or OData v2 `/Date(ms)/`).
 
 ### SCD2 history
 
@@ -219,13 +262,14 @@ Checked when a feed is parsed, before anything runs (`workbench.patterns.validat
 | `apply.deletes: tombstone` without `source.contract.deletes: tombstone`, or the reverse | ❌ | tombstones would be ignored, or applied as ordinary rows |
 | `apply.max_delete_fraction` without `missing_keys`, or outside (0, 1] | ❌ | |
 | `apply.mode: scd2` without exactly one `source.contract.sequence` column | ❌ | the sequence is each version's effective time |
+| `extract.mode: watermark` or `range` without `extract.column`, or a range without both bounds | ❌ | the window must be explicit |
+| a timestamp bound without a time zone | ❌ | a bound means one instant |
+| `apply.mode: range_replace` without `extract.mode: range`, or with `apply.deletes` | ❌ | it replaces the extracted range, and deletes inside it already |
 | `apply.mode: scd2` with `compare.mode` other than `row_hash`, `deletes: missing_keys` or `duplicates: latest` | ❌ | the hash identifies a version; a missing key has no effective time; every version is kept |
 | `apply.table` equal to `bronze.table` | ❌ | bronze keeps deliveries unchanged |
 | an `extract.mode` the source type doesn't support | ❌ | e.g. `watermark` on `http_file` |
 | any planned value | ❌ "planned, not implemented yet" | never half-accepted |
 
-Rules that will apply when the planned modes land: range replacement needs the delivery to cover
-the whole declared range; latest-per-key across deliveries needs a sequence.
 
 ## Where application happens
 
@@ -260,11 +304,11 @@ same contracts, after checking that platform's MERGE and transaction behaviour.
 | Source behaviour | Extract | Match | Compare | Apply | Deletes |
 |---|---|---|---|---|---|
 | **Events or file drops** (every record is new) | snapshot of each file | none | none | none (`append_batch` only) | n/a |
-| **Mutable relational records** | snapshot today; watermark when built | business key | row hash | `upsert` | none |
+| **Mutable relational records** | snapshot, or watermark on a modified-at column for large sources | business key | row hash | `upsert` | none |
 | **Soft deletes** (a flag column) | as above | business key | row hash (the flag is an attribute) | `upsert` | `deletes: soft_flag`, filtered in dbt |
 | **Delete events** (the source sends a tombstone row) | as above | business key | row hash | `upsert` | `tombstone` |
 | **Hard deletes, no CDC** | complete, consistent snapshot; or watermark plus all-keys reconciliation | business key | row hash | `upsert` | `missing_keys`, only on a validated complete population |
-| **Historical range repairs** | bounded range *(planned)* | business key | row hash | `range_replace` *(planned)* | inside the declared range only |
+| **Historical range repairs** | bounded `range` | business key | row hash | `range_replace` | inside the declared range only |
 | **Slowly changing dimensions** | any of the above, with a source sequence | business key | row hash over the tracked attributes | `scd2` | `tombstone` closes the current row |
 
 ## Recovery and control
@@ -294,10 +338,10 @@ Each stage has its own state, so a failure is resumed from the right place.
 - **Not promised:** end-to-end exactly-once delivery, or atomicity across tables. Each MERGE is
   atomic; the control-table writes are separate commits, which is why every stage is replay-safe.
 
-Watermark checkpoints (milestone 2) will follow the same rule: capture stable bounds before
-reading, persist them with the batch, advance the checkpoint only after the target commit, keep an
-overlap window for equal timestamps and late commits (made safe by row-hash comparison), and keep
-backfill ranges in their own state so they never move the forward checkpoint.
+Watermark checkpoints follow the same rule: stable bounds are captured before reading and stored
+with the batch, the checkpoint moves only after the target commit, an overlap re-reads equal and
+late values (made harmless by the row-hash comparison), and backfill ranges keep their own state,
+so they never move the forward checkpoint. Tested in `tests/spark/test_watermark.py`.
 
 ## Reconciliation: options and limits
 
@@ -320,8 +364,8 @@ deliberately, by hand).
 
 | Milestone | Delivers | Accepted when |
 |---|---|---|
-| 2. Watermark extraction | `extract.mode: watermark` for OData (`$filter`) and PostgreSQL: captured upper bound, persisted batch bounds, checkpoint after commit, overlap window | equal-timestamp and late rows are picked up once; a failure between commit and checkpoint replays harmlessly; a backfill leaves the forward checkpoint alone |
-| 3. Range reload | `extract.mode: range` with explicit bounds; `apply.mode: range_replace` | only rows inside the range change; a key moving across the boundary fails clearly; reruns are idempotent |
+| 2. Watermark extraction ✅ | `extract.mode: watermark` for OData (`$filter`; PostgreSQL when that source lands): captured upper bound, persisted batch bounds, checkpoint after commit, overlap window | equal-timestamp and late rows are picked up once; a failure between commit and checkpoint replays harmlessly; a backfill leaves the forward checkpoint alone |
+| 3. Range reload ✅ | `extract.mode: range` with explicit bounds; `apply.mode: range_replace` | only rows inside the range change; a key moving across the boundary fails clearly; reruns are idempotent |
 | 4. Deletes ✅ | `apply.deletes: missing_keys` (complete, consistent snapshots only) and `tombstone` | empty and incomplete deliveries are refused; deletes are scoped and counted |
 | 5. Reconciliation | all-keys and range-count reconciliation as checks that produce repair candidates | limits above are reported with the result |
 | 6. SCD2 ✅ | `apply.mode: scd2` | the history contract ([above](#scd2-history)) holds under replay and late arrivals |

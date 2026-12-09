@@ -1,6 +1,8 @@
 """A small OData service for tests and local runs: one entity set, server-side paging, $count.
 
-Serves the v4 payload shape by default, or SAP Gateway's v2 shape with `version="v2"`.
+Serves the v4 payload shape by default, or SAP Gateway's v2 shape with `version="v2"`. Supports the
+query options bounded reads use: `$filter` with `ge`/`gt`/`le`/`lt` terms joined by `and`
+(integers, v4 timestamps or v2 `datetime'…'` literals), `$orderby <col> desc|asc`, `$top`, `$select`.
 
     uv run python tests/mocks/odata_server.py          # http://127.0.0.1:8765/odata/Customers
 """
@@ -8,9 +10,47 @@ Serves the v4 payload shape by default, or SAP Gateway's v2 shape with `version=
 from __future__ import annotations
 
 import json
+import operator
+import re
 import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
+
+_TERM = re.compile(r"^\(?\s*(\w+)\s+(ge|gt|le|lt|eq)\s+(.+?)\s*\)?$")
+_OPS = {"ge": operator.ge, "gt": operator.gt, "le": operator.le, "lt": operator.lt, "eq": operator.eq}
+
+
+def _value(raw):
+    """A comparable value from a literal or a stored property (int, ISO timestamp, v2 forms)."""
+    if isinstance(raw, (int, float)):
+        return raw
+    text = str(raw).strip()
+    if text.startswith("datetime'"):
+        return datetime.fromisoformat(text[9:-1]).replace(tzinfo=timezone.utc)
+    legacy = re.match(r"^/Date\((-?\d+)\)/$", text)
+    if legacy:
+        return datetime.fromtimestamp(int(legacy.group(1)) / 1000, tz=timezone.utc)
+    if re.match(r"^-?\d+$", text):
+        return int(text)
+    if text.startswith("'"):
+        return text.strip("'")
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+
+
+def _matches(row: dict, expression: str) -> bool:
+    for term in re.split(r"\)?\s+and\s+\(?", expression.strip().strip("()")):
+        match = _TERM.match(term.strip())
+        if not match:
+            raise ValueError(f"mock can't evaluate $filter term {term!r}")
+        column, op, literal = match.groups()
+        if row.get(column) is None or not _OPS[op](_value(row[column]), _value(literal)):
+            return False
+    return True
+
 
 CUSTOMERS = [
     {"CustomerID": f"C{i:03d}", "CompanyName": f"Company {i}", "Country": "Australia" if i % 2 else "Germany"}
@@ -33,16 +73,27 @@ class ODataMock:
             def do_GET(self):
                 mock.requests.append(self.path)
                 url = urlparse(self.path)
+                query = {k: v[0] for k, v in parse_qs(url.query).items()}
+                rows = [r for r in mock.rows if _matches(r, query["$filter"])] if "$filter" in query else mock.rows
                 if url.path == f"/odata/{mock.entity_set}/$count":
-                    count = mock.count_override if mock.count_override is not None else len(mock.rows)
+                    count = mock.count_override if mock.count_override is not None else len(rows)
                     return self._send(str(count).encode(), "text/plain")
                 if url.path != f"/odata/{mock.entity_set}":
                     self.send_error(404)
                     return None
-                skip = int(parse_qs(url.query).get("$skiptoken", ["0"])[0])
-                page = mock.rows[skip : skip + mock.page_size]
-                more = skip + mock.page_size < len(mock.rows)
-                next_link = f"{mock.entity_set}?$skiptoken={skip + mock.page_size}" if more else None
+                if "$orderby" in query:
+                    column, _, direction = query["$orderby"].partition(" ")
+                    rows = sorted(rows, key=lambda r: _value(r[column]), reverse=direction == "desc")
+                if "$top" in query:
+                    rows = rows[: int(query["$top"])]
+                if "$select" in query:
+                    rows = [{c: r.get(c) for c in query["$select"].split(",")} for r in rows]
+                skip = int(query.get("$skiptoken", "0"))
+                page = rows[skip : skip + mock.page_size]
+                more = skip + mock.page_size < len(rows)
+                kept = {k: v for k, v in query.items() if k != "$skiptoken"}
+                follow = urlencode({**kept, "$skiptoken": skip + mock.page_size}, quote_via=quote, safe="$'(),:")
+                next_link = f"{mock.entity_set}?{follow}" if more else None
                 return self._send(json.dumps(mock.payload(page, next_link)).encode(), "application/json")
 
             def _send(self, body: bytes, content_type: str):

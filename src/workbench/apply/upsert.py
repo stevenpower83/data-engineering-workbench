@@ -71,6 +71,7 @@ def _newer(seq: tuple[str, ...], left: str, right: str):
 
 class CurrentStateUpsert(Applier):
     name = "upsert"
+    replaces_range = False  # RangeReplace: keys missing inside extract's [from, to) are deleted
 
     def apply(self, spark, delivery, feed, batch_id: str, pipeline_run_id: str, accepted=None) -> ApplyOutcome:
         from delta.tables import DeltaTable
@@ -82,7 +83,9 @@ class CurrentStateUpsert(Applier):
         cmp = patterns.compare or CompareConfig()
         seq = contract.sequence
         deletes = patterns.apply.deletes
-        tracks_deletes = deletes != "none"
+        deletes_missing = deletes == "missing_keys" or self.replaces_range
+        range_col = ""
+        tracks_deletes = deletes != "none" or self.replaces_range
 
         df = delivery.drop(*[c for c in AUDIT_COLUMNS if c in delivery.columns])
         business = [c for c in df.columns if not c.startswith("_")]
@@ -102,12 +105,26 @@ class CurrentStateUpsert(Applier):
             df = df.withColumn(TOMBSTONE, F.coalesce(flag.isin(*TRUE_FLAGS), F.lit(False)))
         else:
             df = df.withColumn(TOMBSTONE, F.lit(False))
-        if deletes == "missing_keys" and df.limit(1).count() == 0:
+        if deletes_missing and df.limit(1).count() == 0:
             raise RejectedDelivery(
-                "the delivery is empty; with deletes: missing_keys it would delete every key. A source that "
-                "really emptied is cleared deliberately, by hand",
+                "the delivery is empty, so every key in scope would be deleted. A source that really emptied "
+                "is cleared deliberately, by hand",
                 0,
             )
+        if self.replaces_range:
+            from workbench.apply.range_replace import in_range
+
+            extract = patterns.extract
+            range_col = lowered.get((extract.column or "").lower(), "")
+            if not range_col:
+                raise ValueError(f"{feed.name}: range column {extract.column} isn't in the delivery")
+            outside = df.where(~in_range(F.col(quoted(range_col)), extract)).count()
+            if outside:
+                raise RejectedDelivery(
+                    f"{outside} row(s) fall outside the declared range {extract.column} in "
+                    f"[{extract.lower}, {extract.upper}); a range delivery must hold only that range",
+                    outside,
+                )
 
         # Rejections first: nothing is written when the delivery breaks the contract.
         null_keys = reduce(lambda a, b: a | b, [F.col(quoted(k)).isNull() for k in keys])
@@ -246,6 +263,8 @@ class CurrentStateUpsert(Applier):
             target_cols += compared
         if tracks_deletes:
             target_cols.append(IS_DELETED)
+        if self.replaces_range:
+            target_cols.append(range_col)
         t_side = current.select(*[F.col(quoted(c)) for c in dict.fromkeys(target_cols)]).alias("t")
         exists = F.col(f"t.{APPLIED_BATCH}").isNotNull()
         classified = (
@@ -264,12 +283,32 @@ class CurrentStateUpsert(Applier):
         counts = {r["action"]: int(r["count"]) for r in classified.groupBy("action").count().collect()}
         inserted, updated, deleted = counts.get("inserted", 0), counts.get("updated", 0), counts.get("deleted", 0)
 
-        # Keys missing from a complete snapshot, scoped to what this feed owns in the target.
+        # Keys missing from a complete snapshot (or from the range), scoped to what this feed owns.
         in_scope = ~F.coalesce(F.col(f"t.{IS_DELETED}"), F.lit(False)) if tracks_deletes else F.lit(True)
         if match.qualify_with_system:
             in_scope = in_scope & (F.col(f"t.{SOURCE_SYSTEM}") == F.lit(feed.system))
+        if self.replaces_range:
+            from workbench.apply.range_replace import in_range
+
+            t_range = F.col(f"t.{quoted(range_col)}")
+            inside = in_range(t_range, patterns.extract)
+            # A delivered key the target holds outside the range moved across the boundary.
+            moved = (
+                df.alias("s")
+                .join(current.alias("t"), key_match)
+                .where(~F.coalesce(F.col(f"t.{IS_DELETED}"), F.lit(False)) & ~inside)
+                .select(*[F.col(f"s.{quoted(k)}") for k in keys])
+            )
+            n_moved = moved.count()
+            if n_moved:
+                raise RejectedDelivery(
+                    f"{n_moved} key(s) are in the target outside the range but in this delivery inside it, e.g. "
+                    f"{_sample(moved, keys)}; the key moved across the boundary. Reload a range covering both",
+                    n_moved,
+                )
+            in_scope = in_scope & inside
         missing = 0
-        if deletes == "missing_keys":
+        if deletes_missing:
             live = t_side.where(in_scope)
             missing = live.join(df.alias("s"), key_match, "left_anti").count()
             limit = patterns.apply.max_delete_fraction
@@ -295,7 +334,7 @@ class CurrentStateUpsert(Applier):
             merge = merge.whenMatchedUpdate(condition=changed, set=set_values).whenNotMatchedInsert(
                 condition=~tomb, values=set_values
             )
-            if deletes == "missing_keys":
+            if deletes_missing:
                 merge = merge.whenNotMatchedBySourceUpdate(condition=in_scope, set=marked_deleted)
             merge.execute()
             metrics = spark.sql(f"DESCRIBE HISTORY {target} LIMIT 1").collect()[0]["operationMetrics"] or {}

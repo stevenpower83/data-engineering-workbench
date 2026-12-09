@@ -39,6 +39,8 @@ def assess(feed: FeedConfig, evidence: dict[str, dict], facts: RunFacts, *, tran
     check = facts.checks[0]
     if check["outcome"] == "failed":
         return [f"ctl.source_check recorded a failed check: {check.get('error')}"]
+    if check["outcome"] == "no_change" and not check["batch_id"]:
+        return []  # a watermark with nothing after its checkpoint: no batch was read
     reported = (evidence.get("Land batch") or {}).get("batch_id")
     if reported and check["batch_id"] != reported:
         return [f"ctl.source_check has batch {check['batch_id']}, but Land batch reported {reported}"]
