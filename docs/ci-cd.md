@@ -25,9 +25,11 @@ environment a job runs in, and Entra ID trusts that claim. No client secret exis
 
 1. **App registration.** In Entra ID, create an app registration and its service principal.
 2. **Federated credential.** On the app, add a federated credential with issuer
-   `https://token.actions.githubusercontent.com`, subject
-   `repo:<owner>/<repo>:environment:lab` and audience `api://AzureADTokenExchange`
-   (repeat with `environment:test` for the test workspace).
+   `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange` and
+   subject `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:lab` (repeat with
+   `environment:test` for the test workspace). Newer repositories put the numeric owner and
+   repository ids in the subject; `gh api repos/<owner>/<repo> --jq .id` gives the repo id, and a
+   failed `azure/login` prints the exact subject it presented.
 3. **Fabric tenant setting.** *Service principals can call Fabric public APIs* must be on
    (Admin portal → Tenant settings → Developer settings), ideally scoped to a security group.
 4. **Workspace access.** Add the service principal to the workspace as **Contributor**.
