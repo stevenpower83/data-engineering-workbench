@@ -21,6 +21,7 @@ flowchart LR
         F[fct_orders]
         D[dim_customers]
         X[fct_sales_orders<br/>both systems]
+        DD[dim_date]
     end
     BO --> SO --> F
     BC --> SC --> F --> D
@@ -28,6 +29,7 @@ flowchart LR
     NO --> NSO --> X
     NC -->|Apply records: match, compare, upsert| NCC --> NSC -.->|relationships test| NSO
     SO --> X
+    X --> DD
 ```
 
 Every model is built and tested in `analytics__audit` first, and published to `analytics` only
@@ -56,6 +58,7 @@ dbt/
     fct_orders.sql                      # gold: one row per order, with its customer
     dim_customers.sql                   # gold: one row per customer, with order history
     fct_sales_orders.sql                # gold: orders from both source systems in one shape
+    dim_date.sql                        # gold: one row per day across the order date range
   tests/
     assert_fct_orders_reconciles_to_bronze.sql
     assert_customer_order_counts_reconcile.sql
@@ -73,6 +76,7 @@ per source, and YAML files prefixed with `_`.
 | **Staging** `stg_jaffle__*`, `stg_northwind__*` | Rename and type columns (Northwind's OData values arrive as strings: ISO dates and decimals are cast here). For append-only feeds, staging keeps each record **as of its latest delivery**; `stg_northwind__customers` instead reads the current-state table, so that rule lives in one place ([patterns.md](patterns.md#where-application-happens)). Duplicates *within* one delivery are kept on purpose, so tests catch them. |
 | **Marts** `fct_orders`, `dim_customers` | The gold tables consumers read: orders with their customer, and customers with first and latest order dates and order count (customers without orders included). |
 | **Cross-source mart** `fct_sales_orders` | Orders from both systems in one shape, keyed `<source_system>:<order_id>` because each system has its own ids. It has an **enforced contract**: every column's name and type is declared in `_marts__models.yml`, and the model casts each column to that type. A change that renames, drops, adds or retypes a column fails the build (and the `dbt Cloud` check) before it reaches consumers. |
+| **Date dimension** `dim_date` | One row per day from the first to the last order date in `fct_sales_orders`, with calendar year, quarter and month, ISO week, and ISO day of week (1 = Monday). A `relationships` test checks every order date has its day. |
 | **Tests** | `unique` and `not_null` on every primary key; `relationships` from orders to customers; `accepted_values` on order status. |
 | **Reconciliation** | Three singular tests: every order id ever delivered to bronze is in `fct_orders` and nothing extra; `dim_customers` order counts add up to `fct_orders`; `fct_sales_orders` holds exactly each system's staged orders. |
 | **Data quality** | Two singular tests on Northwind orders: order and shipped dates fall between 1990 and today (a null shipped date, an unshipped order, passes), and freight is never negative. Every order's customer existing is the `relationships` test above. All three fail the build: the public dataset has no known gaps on these checks, so none is downgraded to `severity: warn`. |
