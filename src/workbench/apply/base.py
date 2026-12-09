@@ -16,7 +16,21 @@ APPLIED_RUN = "_pipeline_run_id"
 # deletion is auditable (_batch_id says which batch deleted it) and a late-arriving older version
 # can't bring it back. Consumers filter on it.
 IS_DELETED = "_is_deleted"
-TARGET_METADATA = (APPLIED_BATCH, ROW_HASH, COMPARE_SPEC, APPLIED_AT, APPLIED_RUN, IS_DELETED)
+# SCD2 history (apply.mode: scd2): when each version was effective, from source.contract.sequence.
+VALID_FROM = "_valid_from"
+VALID_TO = "_valid_to"  # exclusive; NULL on the latest version
+IS_CURRENT = "_is_current"
+TARGET_METADATA = (
+    APPLIED_BATCH,
+    ROW_HASH,
+    COMPARE_SPEC,
+    APPLIED_AT,
+    APPLIED_RUN,
+    IS_DELETED,
+    VALID_FROM,
+    VALID_TO,
+    IS_CURRENT,
+)
 
 
 class RejectedDelivery(RuntimeError):
@@ -47,12 +61,16 @@ class ApplyOutcome:
     created_table: bool
     compare_spec: str
     added_columns: tuple[str, ...] = ()
+    removed: int = 0  # scd2: versions removed because a late arrival made them redundant
 
 
 class Applier(ABC):
     """Applies one batch, read from bronze, to a target. Applying the same batch again changes nothing."""
 
     name: str
+    # True when the applier rebuilds from every delivery already applied to the target; the runner
+    # then passes those bronze rows as `accepted`.
+    needs_history = False
 
     @abstractmethod
-    def apply(self, spark, delivery, feed, batch_id: str, pipeline_run_id: str) -> ApplyOutcome: ...
+    def apply(self, spark, delivery, feed, batch_id: str, pipeline_run_id: str, accepted=None) -> ApplyOutcome: ...

@@ -31,12 +31,12 @@ SOURCE_DELETES = ("none", "soft_flag", "tombstone")
 DUPLICATE_POLICIES = ("reject", "latest")
 COMPARE_MODES = ("row_hash", "columns", "always")
 SPEC_CHANGE_POLICIES = ("fail", "update_all")
-APPLY_MODES = ("upsert",)
+APPLY_MODES = ("upsert", "scd2")
 APPLY_DELETES = ("none", "missing_keys", "tombstone")
 DEFAULT_MAX_DELETE_FRACTION = 0.2
 PLANNED = {
     "extract.mode": ("watermark", "range", "cdc"),
-    "apply.mode": ("range_replace", "scd2"),
+    "apply.mode": ("range_replace",),
 }
 
 
@@ -240,9 +240,32 @@ def validate_patterns(p: RecordPatterns) -> None:
         if p_compare.mode != "always" and p_compare.reason:
             problems.append("compare.reason only applies to mode: always")
         problems += _delete_problems(p)
+        if p.apply.mode == "scd2":
+            problems += _scd2_problems(p, p_compare)
 
     if problems:
         raise PatternError("; ".join(problems))
+
+
+def _scd2_problems(p: RecordPatterns, compare: CompareConfig) -> list[str]:
+    """SCD2 dates each version by the source's own order, so it needs exactly one sequence column."""
+    assert p.apply is not None and p.match is not None
+    problems = []
+    if len(p.contract.sequence) != 1:
+        problems.append(
+            "apply.mode: scd2 needs exactly one source.contract.sequence column: it becomes each version's "
+            "_valid_from (the load time is never used as an effective date)"
+        )
+    if compare.mode != "row_hash":
+        problems.append("apply.mode: scd2 needs compare.mode: row_hash (the hash identifies a version)")
+    if p.apply.deletes == "missing_keys":
+        problems.append(
+            "apply.mode: scd2 can't use deletes: missing_keys: a missing key has no source time to close its "
+            "history at; use tombstones"
+        )
+    if p.match.duplicates == "latest":
+        problems.append("match.duplicates: latest doesn't apply to scd2, which keeps every version")
+    return problems
 
 
 def _delete_problems(p: RecordPatterns) -> list[str]:

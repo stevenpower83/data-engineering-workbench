@@ -27,7 +27,7 @@ class RunFacts:
     stages: dict[str, dict] = field(default_factory=dict)  # ctl.stage_log rows for the batch, by stage
     bronze_rows: int = 0  # bronze rows carrying the batch id
     bronze_null_keys: int = 0  # of those, rows with a null business key
-    current_rows: int | None = None  # current-state table, when the feed has one
+    current_rows: int | None = None  # current-state table (scd2: its current versions), when the feed has one
     current_keys: int | None = None
     current_null_keys: int | None = None
 
@@ -75,7 +75,7 @@ def assess(feed: FeedConfig, evidence: dict[str, dict], facts: RunFacts, *, tran
         if facts.current_null_keys:
             problems.append(f"{facts.current_null_keys} row(s) in {feed.apply.table} have a null key")
         applied = evidence.get("Apply records") or {}
-        if "inserted" in applied:
+        if "inserted" in applied and feed.apply.mode == "upsert":  # scd2 counts versions, not rows
             classified = sum(int(applied.get(name) or 0) for name in CLASSIFIED)
             if classified != facts.bronze_rows:
                 problems.append(f"Apply records classified {classified} rows; the batch has {facts.bronze_rows}")
@@ -141,7 +141,11 @@ def read_facts(workspace: str, lakehouse: str, feed: FeedConfig, pipeline_run_id
     match = feed.patterns.match
     if feed.apply and match:  # validation guarantees apply implies match
         match_keys = list(match.key_columns())
-        current = table(feed.apply.table, match_keys)
+        if feed.apply.mode == "scd2":  # one current version per key
+            current = table(feed.apply.table, [*match_keys, "_is_current"])
+            current = current.filter(pc.equal(current["_is_current"], True)).select(match_keys)
+        else:
+            current = table(feed.apply.table, match_keys)
         facts["current_rows"] = current.num_rows
         facts["current_keys"] = current.group_by(match_keys).aggregate([]).num_rows
         facts["current_null_keys"] = _null_key_rows(current, match_keys)
