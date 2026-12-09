@@ -30,7 +30,7 @@ A feed without these sections behaves exactly as before: bronze keeps every deli
 | Separate stage tracking (`ctl.stage_log`), resume of a failed apply or dbt run, source-check log | ✅ Implemented; verified in the Fabric lab |
 | Watermark and bounded-range extraction, checkpoints | ⏳ Planned (milestone 2) |
 | Range replacement (`apply.mode: range_replace`) | ⏳ Planned (milestone 3) |
-| Snapshot missing-key deletes, explicit tombstones (`apply.deletes`) | ⏳ Planned (milestone 4) |
+| Snapshot missing-key deletes, explicit tombstones (`apply.deletes`), with a delete limit | ✅ Implemented; verified on local Delta |
 | All-keys and historical range-count reconciliation | ⏳ Planned (milestone 5) |
 | SCD2 history (`apply.mode: scd2`) | ⏳ Planned (milestone 6) |
 | CDC / delta-token extraction (`extract.mode: cdc`) | ⏳ Extension contract only |
@@ -143,7 +143,8 @@ only ever compares two versions of the same key, so a collision could at worst m
 apply:
   mode: upsert                         # upsert (implemented) | range_replace, scd2 (planned)
   table: sis_current.enrolments        # must differ from bronze.table
-  deletes: none                        # none (implemented) | missing_keys, tombstone (planned)
+  deletes: none                        # none (default) | missing_keys | tombstone
+  max_delete_fraction: 0.2             # missing_keys only: refuse to delete more than this share
 ```
 
 `upsert` keeps **one row per key**: new keys are inserted, changed matches updated, unchanged
@@ -153,6 +154,25 @@ against that classification, which also catches a second writer. The target carr
 `_batch_id` (the batch that last changed the row), `_row_hash`, `_compare_spec`, `_applied_at` and
 `_pipeline_run_id`. New source columns are added; a changed type fails, as in bronze; a column the
 source stopped sending becomes NULL when its row next changes.
+
+#### Deletes
+
+A delete **marks** the key's row (`_is_deleted = true`, and `_batch_id` names the batch that
+deleted it) instead of removing it. The deletion stays auditable, and with a sequence, a
+late-arriving older version is stale against the delete instead of bringing the key back.
+Consumers filter on it (`where not _is_deleted`). A deleted key that arrives again is restored,
+even with the same content. The column exists only on targets of feeds with `apply.deletes`.
+
+| `apply.deletes` | Deletes a key when | Requires | Guards |
+|---|---|---|---|
+| `none` (default) | never; a missing key is left alone | | |
+| `tombstone` | a delivery row's `source.contract.flag_column` is true (`true`, `1`, `X`, `Y` or `yes`, any case) | `source.contract.deletes: tombstone` | with a sequence, an older tombstone than the target's version is `stale`; a tombstone for an unknown key writes nothing |
+| `missing_keys` | the key is in the target but not in the delivery | `delivery: complete`, `extract.mode: snapshot`, and a source whose delivery is a consistent snapshot (`http_file`, not `odata`) | an empty delivery is refused; a delivery that would delete more than `max_delete_fraction` of the live keys (default 0.2) is refused, and nothing is written. With `qualify_with_system`, only this system's keys are in scope |
+
+Both kinds are part of the batch's single MERGE (`WHEN NOT MATCHED BY SOURCE` for missing keys),
+so they commit atomically with the inserts and updates, and `deleted` is counted in the evidence
+and in `ctl.stage_log`. Replaying the batch deletes nothing more. When a refused delivery is
+genuine (the source really dropped that many records), raise `max_delete_fraction` for one run.
 
 ## Valid and invalid combinations
 
@@ -169,14 +189,16 @@ Checked when a feed is parsed, before anything runs (`workbench.patterns.validat
 | `compare.columns` and `compare.exclude` together | ❌ | ambiguous |
 | `compare.mode: always` without `compare.reason` | ❌ | rewrites every match; needs a justification |
 | `deletes: soft_flag` or `tombstone` without `flag_column` | ❌ | |
+| `apply.deletes: missing_keys` without `delivery: complete` | ❌ | a key missing from a partial delivery isn't a delete |
+| `apply.deletes: missing_keys` on a source that isn't a consistent snapshot (`odata`) | ❌ | records can shift between pages, so a key can look missing |
+| `apply.deletes: tombstone` without `source.contract.deletes: tombstone`, or the reverse | ❌ | tombstones would be ignored, or applied as ordinary rows |
+| `apply.max_delete_fraction` without `missing_keys`, or outside (0, 1] | ❌ | |
 | `apply.table` equal to `bronze.table` | ❌ | bronze keeps deliveries unchanged |
 | an `extract.mode` the source type doesn't support | ❌ | e.g. `watermark` on `http_file` |
 | any planned value | ❌ "planned, not implemented yet" | never half-accepted |
 
-Rules that will apply when the planned modes land: missing-key deletes need `delivery: complete`
-**and** a consistent snapshot (an `http_file` object, or a source that reads one snapshot), and fail
-on an empty or unexpectedly small delivery; range replacement needs the delivery to cover the whole
-declared range; latest-per-key across deliveries needs a sequence.
+Rules that will apply when the planned modes land: range replacement needs the delivery to cover
+the whole declared range; latest-per-key across deliveries needs a sequence.
 
 ## Where application happens
 
@@ -213,7 +235,8 @@ same contracts, after checking that platform's MERGE and transaction behaviour.
 | **Events or file drops** (every record is new) | snapshot of each file | none | none | none (`append_batch` only) | n/a |
 | **Mutable relational records** | snapshot today; watermark when built | business key | row hash | `upsert` | none |
 | **Soft deletes** (a flag column) | as above | business key | row hash (the flag is an attribute) | `upsert` | `deletes: soft_flag`, filtered in dbt |
-| **Hard deletes, no CDC** | complete, consistent snapshot; or watermark plus all-keys reconciliation | business key | row hash | `upsert` | `missing_keys` *(planned)*, only on a validated complete population |
+| **Delete events** (the source sends a tombstone row) | as above | business key | row hash | `upsert` | `tombstone` |
+| **Hard deletes, no CDC** | complete, consistent snapshot; or watermark plus all-keys reconciliation | business key | row hash | `upsert` | `missing_keys`, only on a validated complete population |
 | **Historical range repairs** | bounded range *(planned)* | business key | row hash | `range_replace` *(planned)* | inside the declared range only |
 | **Slowly changing dimensions** | any of the above | business key | row hash over the tracked attributes | `scd2` *(planned)* | close the current row *(planned)* |
 
@@ -272,7 +295,7 @@ deliberately, by hand).
 |---|---|---|
 | 2. Watermark extraction | `extract.mode: watermark` for OData (`$filter`) and PostgreSQL: captured upper bound, persisted batch bounds, checkpoint after commit, overlap window | equal-timestamp and late rows are picked up once; a failure between commit and checkpoint replays harmlessly; a backfill leaves the forward checkpoint alone |
 | 3. Range reload | `extract.mode: range` with explicit bounds; `apply.mode: range_replace` | only rows inside the range change; a key moving across the boundary fails clearly; reruns are idempotent |
-| 4. Deletes | `apply.deletes: missing_keys` (complete, consistent snapshots only) and `tombstone` | empty and incomplete deliveries are refused; deletes are scoped and counted |
+| 4. Deletes ✅ | `apply.deletes: missing_keys` (complete, consistent snapshots only) and `tombstone` | empty and incomplete deliveries are refused; deletes are scoped and counted |
 | 5. Reconciliation | all-keys and range-count reconciliation as checks that produce repair candidates | limits above are reported with the result |
 | 6. SCD2 | `apply.mode: scd2` | the history contract below holds under replay and late arrivals |
 

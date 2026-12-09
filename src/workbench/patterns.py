@@ -32,11 +32,11 @@ DUPLICATE_POLICIES = ("reject", "latest")
 COMPARE_MODES = ("row_hash", "columns", "always")
 SPEC_CHANGE_POLICIES = ("fail", "update_all")
 APPLY_MODES = ("upsert",)
-APPLY_DELETES = ("none",)
+APPLY_DELETES = ("none", "missing_keys", "tombstone")
+DEFAULT_MAX_DELETE_FRACTION = 0.2
 PLANNED = {
     "extract.mode": ("watermark", "range", "cdc"),
     "apply.mode": ("range_replace", "scd2"),
-    "apply.deletes": ("missing_keys", "tombstone"),
 }
 
 
@@ -82,7 +82,9 @@ class CompareConfig:
 class ApplyConfig:
     mode: str
     table: str  # schema.table of the current-state target
-    deletes: str = "none"
+    deletes: str = "none"  # none | missing_keys (complete, consistent snapshots) | tombstone
+    # missing_keys: refuse a delivery that would delete more than this share of the target's keys.
+    max_delete_fraction: float = DEFAULT_MAX_DELETE_FRACTION
 
     @property
     def schema(self) -> str:
@@ -183,14 +185,20 @@ def parse_patterns(raw_source: Mapping, raw_feed: Mapping) -> RecordPatterns:
     apply = None
     if "apply" in raw_feed:
         a = _mapping(raw_feed["apply"], "apply")
-        _unknown_keys(a, ("mode", "table", "deletes"), "apply")
+        _unknown_keys(a, ("mode", "table", "deletes", "max_delete_fraction"), "apply")
         if not a.get("mode"):
             raise PatternError("apply.mode is required")
+        fraction = a.get("max_delete_fraction", DEFAULT_MAX_DELETE_FRACTION)
+        if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
+            raise PatternError(f"apply.max_delete_fraction must be a number in (0, 1], got {fraction!r}")
         apply = ApplyConfig(
             mode=_option(a, "mode", APPLY_MODES, "", "apply"),
             table=_table(a.get("table"), "apply.table"),
             deletes=_option(a, "deletes", APPLY_DELETES, "none", "apply"),
+            max_delete_fraction=float(fraction),
         )
+        if "max_delete_fraction" in a and apply.deletes != "missing_keys":
+            raise PatternError("apply.max_delete_fraction only applies to deletes: missing_keys")
 
     patterns = RecordPatterns(contract=contract, extract=extract, match=match, compare=compare, apply=apply)
     validate_patterns(patterns)
@@ -231,6 +239,33 @@ def validate_patterns(p: RecordPatterns) -> None:
             problems.append("compare.mode: always rewrites every matched record; give compare.reason")
         if p_compare.mode != "always" and p_compare.reason:
             problems.append("compare.reason only applies to mode: always")
+        problems += _delete_problems(p)
 
     if problems:
         raise PatternError("; ".join(problems))
+
+
+def _delete_problems(p: RecordPatterns) -> list[str]:
+    """Deletes are destructive, so each kind needs the source promise that makes it safe.
+
+    The extractor's consistent_snapshot capability is checked where the source type is known
+    (workbench.config.parse_feed).
+    """
+    assert p.apply is not None
+    c, deletes = p.contract, p.apply.deletes
+    problems = []
+    if deletes == "missing_keys":
+        if c.delivery != "complete":
+            problems.append(
+                "apply.deletes: missing_keys needs source.contract.delivery: complete; a key missing from a "
+                "partial or unknown delivery isn't a delete"
+            )
+        if p.extract.mode != "snapshot":
+            problems.append("apply.deletes: missing_keys needs extract.mode: snapshot (the whole population)")
+    if deletes == "tombstone" and c.deletes != "tombstone":
+        problems.append("apply.deletes: tombstone needs source.contract.deletes: tombstone and its flag_column")
+    if c.deletes == "tombstone" and deletes != "tombstone":
+        problems.append(
+            "source.contract.deletes: tombstone would be applied as ordinary rows; set apply.deletes: tombstone"
+        )
+    return problems

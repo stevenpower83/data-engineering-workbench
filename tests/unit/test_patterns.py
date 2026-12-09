@@ -98,13 +98,52 @@ def test_invalid_combinations_fail_before_any_work(sections, contract, message):
         "extract: {mode: cdc}",
         UPSERT.replace("upsert,", "scd2,"),
         UPSERT.replace("upsert,", "range_replace,"),
-        UPSERT.replace("upsert,", "upsert, deletes: missing_keys,"),
-        UPSERT.replace("upsert,", "upsert, deletes: tombstone,"),
     ],
 )
 def test_planned_features_are_not_accepted_as_working_configuration(sections):
     with pytest.raises(ConfigError, match="planned, not implemented yet"):
         feed(sections)
+
+
+COMPLETE = "  contract: {delivery: complete}"
+TOMBSTONES = "  contract: {deletes: tombstone, flag_column: is_deleted}"
+
+
+def test_missing_key_deletes_on_a_complete_consistent_snapshot():
+    f = feed(UPSERT.replace("upsert,", "upsert, deletes: missing_keys, max_delete_fraction: 0.5,"), COMPLETE)
+    assert f.apply.deletes == "missing_keys" and f.apply.max_delete_fraction == 0.5
+    assert feed(UPSERT.replace("upsert,", "upsert, deletes: missing_keys,"), COMPLETE).apply.max_delete_fraction == 0.2
+
+
+def test_tombstone_deletes():
+    f = feed(UPSERT.replace("upsert,", "upsert, deletes: tombstone,"), TOMBSTONES)
+    assert f.apply.deletes == "tombstone" and f.patterns.contract.flag_column == "is_deleted"
+
+
+MISSING = UPSERT.replace("upsert,", "upsert, deletes: missing_keys,")
+
+
+@pytest.mark.parametrize(
+    "sections, contract, message",
+    [
+        (MISSING, "", "needs source.contract.delivery: complete"),
+        (MISSING, "  contract: {delivery: partial}", "isn't a delete"),
+        (UPSERT.replace("upsert,", "upsert, deletes: tombstone,"), "", "needs source.contract.deletes: tombstone"),
+        (UPSERT, TOMBSTONES, "set apply.deletes: tombstone"),
+        (UPSERT.replace("upsert,", "upsert, max_delete_fraction: 0.5,"), "", "only applies to deletes: missing_keys"),
+        (MISSING.replace("missing_keys,", "missing_keys, max_delete_fraction: 0,"), COMPLETE, "must be a number"),
+        (MISSING.replace("missing_keys,", "missing_keys, max_delete_fraction: 2,"), COMPLETE, "must be a number"),
+    ],
+)
+def test_deletes_need_the_source_promise_that_makes_them_safe(sections, contract, message):
+    with pytest.raises(ConfigError, match=message):
+        feed(sections, contract)
+
+
+def test_missing_key_deletes_are_refused_for_a_source_that_isnt_a_consistent_snapshot():
+    text = BASE.format(sections=MISSING, contract=COMPLETE).replace("http_file", "odata").replace("parquet", "json")
+    with pytest.raises(ConfigError, match="consistent snapshot"):
+        parse_feed(text, env={})
 
 
 def test_soft_delete_flag_is_a_declared_source_capability():

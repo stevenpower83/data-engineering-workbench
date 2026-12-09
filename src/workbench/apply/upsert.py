@@ -8,8 +8,13 @@ against the matching contract (null keys and ambiguous duplicates are rejected) 
 classified, so the evidence says how many rows were inserted, updated, unchanged or stale, and
 the MERGE's own metrics are checked against that.
 
-Not handled here: deletes. A key missing from a delivery is left as it is; deleting it needs a
-complete, consistent source population (see docs/patterns.md).
+Deletes (apply.deletes) mark the key's row deleted (`_is_deleted`) instead of removing it:
+- tombstone: a delivery row whose source.contract.flag_column is true deletes its key. With a
+  sequence, an older tombstone than the target's version is stale, like any older version.
+- missing_keys: a key in the target but not in the delivery is deleted. Only for a complete,
+  consistent snapshot (validated in config); an empty delivery is refused, and so is one that
+  would delete more than apply.max_delete_fraction of the target's keys.
+A deleted key that arrives again is restored. Without apply.deletes, a missing key is left alone.
 """
 
 from __future__ import annotations
@@ -22,12 +27,14 @@ from workbench.apply.base import (
     APPLIED_BATCH,
     APPLIED_RUN,
     COMPARE_SPEC,
+    IS_DELETED,
     ROW_HASH,
     SOURCE_SYSTEM,
     TARGET_METADATA,
     Applier,
     ApplyOutcome,
     CompareSpecChanged,
+    DeleteLimitExceeded,
     RejectedDelivery,
 )
 from workbench.apply.spark_hash import quoted, row_hash_column
@@ -38,6 +45,8 @@ from workbench.schema import compare as compare_schemas
 from workbench.schema import spark_types
 
 _SAMPLE = 5
+TOMBSTONE = "__tombstone"  # working column: this delivery row is a delete event
+TRUE_FLAGS = ("true", "1", "x", "y", "yes")  # flag values that mean "deleted" (case-insensitive)
 
 
 def _sample(df, columns) -> str:
@@ -72,11 +81,15 @@ class CurrentStateUpsert(Applier):
         match, contract, target = patterns.match, patterns.contract, patterns.apply.table
         cmp = patterns.compare or CompareConfig()
         seq = contract.sequence
+        deletes = patterns.apply.deletes
+        tracks_deletes = deletes != "none"
 
         df = delivery.drop(*[c for c in AUDIT_COLUMNS if c in delivery.columns])
         business = [c for c in df.columns if not c.startswith("_")]
         lowered = {c.lower(): c for c in business}
         needed = list(match.keys) + list(seq) + list(cmp.columns) + list(cmp.exclude)
+        if contract.flag_column and deletes == "tombstone":
+            needed.append(contract.flag_column)
         absent = sorted({n for n in needed if n.lower() not in lowered})
         if absent:
             raise ValueError(f"{feed.name}: configured columns not in the delivery: {absent}")
@@ -84,6 +97,17 @@ class CurrentStateUpsert(Applier):
             df = df.withColumn(SOURCE_SYSTEM, F.lit(feed.system))
         keys = list(match.key_columns())
         key_set = {k.lower() for k in keys}
+        if deletes == "tombstone":
+            flag = F.lower(F.trim(F.col(quoted(lowered[contract.flag_column.lower()])).cast("string")))
+            df = df.withColumn(TOMBSTONE, F.coalesce(flag.isin(*TRUE_FLAGS), F.lit(False)))
+        else:
+            df = df.withColumn(TOMBSTONE, F.lit(False))
+        if deletes == "missing_keys" and df.limit(1).count() == 0:
+            raise RejectedDelivery(
+                "the delivery is empty; with deletes: missing_keys it would delete every key. A source that "
+                "really emptied is cleared deliberately, by hand",
+                0,
+            )
 
         # Rejections first: nothing is written when the delivery breaks the contract.
         null_keys = reduce(lambda a, b: a | b, [F.col(quoted(k)).isNull() for k in keys])
@@ -146,23 +170,28 @@ class CurrentStateUpsert(Applier):
             df = newest.dropDuplicates(keys).drop("__content", "__rank")
             superseded = total - df.count()
 
-        columns = [c for c in df.columns if c != ROW_HASH]
-        meta_values = {
+        columns = [c for c in df.columns if c not in (ROW_HASH, TOMBSTONE)]
+        stamp = {
             APPLIED_BATCH: F.lit(batch_id),
-            ROW_HASH: F.col(f"s.{ROW_HASH}"),
-            COMPARE_SPEC: F.lit(spec),
             APPLIED_AT: F.current_timestamp(),
             APPLIED_RUN: F.lit(pipeline_run_id),
         }
+        meta_values = {**stamp, ROW_HASH: F.col(f"s.{ROW_HASH}"), COMPARE_SPEC: F.lit(spec)}
+        if tracks_deletes:
+            meta_values[IS_DELETED] = F.lit(False)
+        tomb = F.col(f"s.{TOMBSTONE}")
 
         if not spark.catalog.tableExists(target):
             spark.sql(f"CREATE SCHEMA IF NOT EXISTS {patterns.apply.schema}")
-            out = df.alias("s").select(
-                *[F.col(f"s.{quoted(c)}") for c in columns], *[v.alias(k) for k, v in meta_values.items()]
+            out = (
+                df.alias("s")
+                .where(~tomb)  # a tombstone for a key never seen has nothing to delete
+                .select(*[F.col(f"s.{quoted(c)}") for c in columns], *[v.alias(k) for k, v in meta_values.items()])
             )
             out.write.format("delta").saveAsTable(target)
             inserted = spark.table(target).count()
-            return ApplyOutcome(target, inserted, 0, 0, 0, superseded, 0, True, spec)
+            ignored = df.where(F.col(TOMBSTONE)).count() if deletes == "tombstone" else 0
+            return ApplyOutcome(target, inserted, 0, ignored, 0, superseded, 0, True, spec)
 
         # Additive schema evolution, as in bronze: new columns are added, type changes fail. Checked
         # first, because a type change is the more fundamental problem.
@@ -182,9 +211,14 @@ class CurrentStateUpsert(Applier):
                 )
             force_update = True
 
-        if diff.added:
-            additions = ", ".join(f"{quoted(c)} {incoming[c]}" for c in diff.added)
-            spark.sql(f"ALTER TABLE {target} ADD COLUMNS ({additions})")
+        additions = [f"{quoted(c)} {incoming[c]}" for c in diff.added]
+        add_marker = tracks_deletes and IS_DELETED not in current.columns  # deletes switched on
+        if add_marker:
+            additions.append(f"{IS_DELETED} boolean")
+        if additions:
+            spark.sql(f"ALTER TABLE {target} ADD COLUMNS ({', '.join(additions)})")
+            if add_marker:  # existing rows are live; NULL would drop out of `NOT _is_deleted` filters
+                DeltaTable.forName(spark, target).update(set={IS_DELETED: F.lit(False)})
             current = spark.table(target)
 
         # Classify every row against the target, then MERGE only what changes.
@@ -202,44 +236,74 @@ class CurrentStateUpsert(Applier):
             differs = F.lit(True)
         stale = _newer(seq, "t", "s") if seq else F.lit(False)
         newer = _newer(seq, "s", "t") if seq else F.lit(False)
-        changed = (F.lit(force_update) | differs | newer) & ~stale
+        was_deleted = F.coalesce(F.col(f"t.{IS_DELETED}"), F.lit(False)) if tracks_deletes else F.lit(False)
+        # A deleted key that arrives again is restored, even with the same content.
+        changed = (F.lit(force_update) | differs | newer | was_deleted) & ~stale & ~tomb
+        tombstoned = tomb & ~was_deleted & ~stale
 
         target_cols = [k for k in keys] + [ROW_HASH, APPLIED_BATCH] + list(seq)
         if cmp.mode == "columns":
             target_cols += compared
+        if tracks_deletes:
+            target_cols.append(IS_DELETED)
         t_side = current.select(*[F.col(quoted(c)) for c in dict.fromkeys(target_cols)]).alias("t")
+        exists = F.col(f"t.{APPLIED_BATCH}").isNotNull()
         classified = (
             df.alias("s")
             .join(t_side, key_match, "left")
             .select(
-                F.when(F.col(f"t.{APPLIED_BATCH}").isNull(), "inserted")
+                F.when(~exists & tomb, "unchanged")  # nothing to delete
+                .when(~exists, "inserted")
                 .when(stale, "stale")
+                .when(tombstoned, "deleted")
                 .when(changed, "updated")
                 .otherwise("unchanged")
                 .alias("action")
             )
         )
         counts = {r["action"]: int(r["count"]) for r in classified.groupBy("action").count().collect()}
-        inserted, updated = counts.get("inserted", 0), counts.get("updated", 0)
+        inserted, updated, deleted = counts.get("inserted", 0), counts.get("updated", 0), counts.get("deleted", 0)
 
-        if inserted or updated:
+        # Keys missing from a complete snapshot, scoped to what this feed owns in the target.
+        in_scope = ~F.coalesce(F.col(f"t.{IS_DELETED}"), F.lit(False)) if tracks_deletes else F.lit(True)
+        if match.qualify_with_system:
+            in_scope = in_scope & (F.col(f"t.{SOURCE_SYSTEM}") == F.lit(feed.system))
+        missing = 0
+        if deletes == "missing_keys":
+            live = t_side.where(in_scope)
+            missing = live.join(df.alias("s"), key_match, "left_anti").count()
+            limit = patterns.apply.max_delete_fraction
+            population = live.count()
+            if missing > limit * population:
+                raise DeleteLimitExceeded(
+                    f"{target}: the delivery would delete {missing} of {population} keys, more than "
+                    f"apply.max_delete_fraction ({limit:g}) allows; check the source sent its whole population. "
+                    "If the deletes are real, raise the limit for one run"
+                )
+            deleted += missing
+
+        if inserted or updated or deleted:
             set_values = {quoted(c): F.col(f"s.{quoted(c)}") for c in columns}
             set_values.update({quoted(c): F.lit(None).cast(target_types[c]) for c in diff.missing})
             set_values.update({k: v for k, v in meta_values.items()})
-            (
-                DeltaTable.forName(spark, target)
-                .alias("t")
-                .merge(df.alias("s"), key_match)
-                .whenMatchedUpdate(condition=changed, set=set_values)
-                .whenNotMatchedInsert(values=set_values)
-                .execute()
+            marked_deleted = {**stamp, IS_DELETED: F.lit(True)}
+            merge = DeltaTable.forName(spark, target).alias("t").merge(df.alias("s"), key_match)
+            if deletes == "tombstone":
+                # The tombstone's own sequence and flag are kept, so an older version stays stale.
+                kept = {quoted(c): F.col(f"s.{quoted(c)}") for c in (*seq, contract.flag_column) if c}
+                merge = merge.whenMatchedUpdate(condition=tombstoned, set={**kept, **marked_deleted})
+            merge = merge.whenMatchedUpdate(condition=changed, set=set_values).whenNotMatchedInsert(
+                condition=~tomb, values=set_values
             )
+            if deletes == "missing_keys":
+                merge = merge.whenNotMatchedBySourceUpdate(condition=in_scope, set=marked_deleted)
+            merge.execute()
             metrics = spark.sql(f"DESCRIBE HISTORY {target} LIMIT 1").collect()[0]["operationMetrics"] or {}
             got = (int(metrics.get("numTargetRowsInserted", -1)), int(metrics.get("numTargetRowsUpdated", -1)))
-            if got != (inserted, updated):
+            if got != (inserted, updated + deleted):
                 raise RuntimeError(
-                    f"{target}: MERGE reported {got[0]} inserted / {got[1]} updated, expected {inserted} / {updated}; "
-                    "another writer may have changed the target"
+                    f"{target}: MERGE reported {got[0]} inserted / {got[1]} updated, expected {inserted} / "
+                    f"{updated + deleted} (including {deleted} marked deleted); another writer may have changed it"
                 )
 
         return ApplyOutcome(
@@ -249,7 +313,7 @@ class CurrentStateUpsert(Applier):
             counts.get("unchanged", 0),
             counts.get("stale", 0),
             superseded,
-            0,
+            deleted,
             False,
             spec,
             added_columns=diff.added,

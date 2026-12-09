@@ -65,9 +65,10 @@ compare:
 apply:
   mode: upsert
   table: shop_current.products
+  deletes: none                     # none | tombstone | missing_keys (complete, consistent snapshots)
 ```
 
-Combinations are checked before anything runs; a planned mode (watermark, range, deletes, SCD2)
+Combinations are checked before anything runs; a planned mode (watermark, range, SCD2)
 fails with "planned, not implemented yet". [`examples/patterns/`](../examples/patterns/) has a
 worked example you can run locally.
 
