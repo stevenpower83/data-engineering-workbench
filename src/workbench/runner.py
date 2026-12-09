@@ -249,8 +249,16 @@ def apply_batch(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
         pipeline_run_id=pipeline_run_id,
     )
     try:
-        delivery = spark.table(feed.bronze.table).where(f"{BATCH_ID} = '{batch_id}'")
-        outcome = applier_for(feed.apply.mode).apply(spark, delivery, feed, batch_id, pipeline_run_id)
+        from pyspark.sql import functions as F
+
+        bronze = spark.table(feed.bronze.table)
+        delivery = bronze.where(F.col(BATCH_ID) == F.lit(batch_id))
+        applier = applier_for(feed.apply.mode)
+        accepted = None
+        if applier.needs_history:  # every delivery already applied to the target, from bronze
+            earlier = [b for b in stages.succeeded_batches(control.APPLY, target) if b != batch_id]
+            accepted = bronze.where(F.col(BATCH_ID).isin(earlier)) if earlier else None
+        outcome = applier.apply(spark, delivery, feed, batch_id, pipeline_run_id, accepted=accepted)
     except RejectedDelivery as exc:
         stages.finish(batch_id, control.APPLY, control.FAILED, counts={"rejected": exc.rejected}, error=str(exc))
         raise
@@ -263,7 +271,9 @@ def apply_batch(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
         control.APPLY,
         control.SUCCEEDED,
         counts=evidence,
-        detail=json.dumps({"compare_spec": outcome.compare_spec, "superseded": outcome.superseded}),
+        detail=json.dumps(
+            {"compare_spec": outcome.compare_spec, "superseded": outcome.superseded, "removed": outcome.removed}
+        ),
     )
     log.info(
         "batch %s applied to %s: %s",

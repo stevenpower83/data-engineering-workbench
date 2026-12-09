@@ -72,7 +72,7 @@ def _newer(seq: tuple[str, ...], left: str, right: str):
 class CurrentStateUpsert(Applier):
     name = "upsert"
 
-    def apply(self, spark, delivery, feed, batch_id: str, pipeline_run_id: str) -> ApplyOutcome:
+    def apply(self, spark, delivery, feed, batch_id: str, pipeline_run_id: str, accepted=None) -> ApplyOutcome:
         from delta.tables import DeltaTable
         from pyspark.sql import Window
         from pyspark.sql import functions as F

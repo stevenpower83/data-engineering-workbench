@@ -240,6 +240,18 @@ class StageRegistry:
         row = rows[0].asDict()
         return StageRecord(**{k: row[k] for k in StageRecord.__dataclass_fields__})
 
+    def succeeded_batches(self, stage: str, target: str) -> list[str]:
+        """Batches whose `stage` succeeded on `target`, e.g. every delivery already applied to it."""
+        from pyspark.sql import functions as F
+
+        rows = (
+            self.spark.table(self.table)
+            .where((F.col("stage") == stage) & (F.col("target") == target) & (F.col("status") == SUCCEEDED))
+            .select("batch_id")
+            .collect()
+        )
+        return [r["batch_id"] for r in rows]
+
     def succeeded_after(self, stage: str, target: str, landed_at: datetime) -> StageRecord | None:
         """A succeeded run of `stage` on `target` for a batch that landed after `landed_at`.
 

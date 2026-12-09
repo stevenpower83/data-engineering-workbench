@@ -71,7 +71,7 @@ list from the environment file's `schedule` section). A failed feed doesn't stop
 
 `pl_ingest_feed(feed)` runs *Land batch* (notebook) → *New batch to load?* (If condition on the
 notebook's exit value) → *Load bronze* (notebook) → *Apply records* (notebook: match, compare and
-upsert into the current-state table; skipped for feeds without an `apply` section) → *Transform
+apply to the current-state or SCD2 history table; skipped for feeds without an `apply` section) → *Transform
 dbt* (notebook: refresh the lakehouse SQL endpoint, then run the dbt Production job and wait). A
 batch already in bronze still goes through the If condition when a later stage hasn't succeeded
 for it (`resume_downstream`); each notebook then skips what's already done. The notebooks share one Spark

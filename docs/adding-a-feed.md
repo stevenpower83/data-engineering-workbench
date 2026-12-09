@@ -68,7 +68,10 @@ apply:
   deletes: none                     # none | tombstone | missing_keys (complete, consistent snapshots)
 ```
 
-Combinations are checked before anything runs; a planned mode (watermark, range, SCD2)
+For history instead of current state, use `mode: scd2` with one `contract.sequence` column
+([SCD2 history](patterns.md#scd2-history)).
+
+Combinations are checked before anything runs; a planned mode (watermark, range)
 fails with "planned, not implemented yet". [`examples/patterns/`](../examples/patterns/) has a
 worked example you can run locally.
 

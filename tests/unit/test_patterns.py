@@ -96,7 +96,6 @@ def test_invalid_combinations_fail_before_any_work(sections, contract, message):
     [
         "extract: {mode: watermark}",
         "extract: {mode: cdc}",
-        UPSERT.replace("upsert,", "scd2,"),
         UPSERT.replace("upsert,", "range_replace,"),
     ],
 )
@@ -144,6 +143,39 @@ def test_missing_key_deletes_are_refused_for_a_source_that_isnt_a_consistent_sna
     text = BASE.format(sections=MISSING, contract=COMPLETE).replace("http_file", "odata").replace("parquet", "json")
     with pytest.raises(ConfigError, match="consistent snapshot"):
         parse_feed(text, env={})
+
+
+SCD2 = UPSERT.replace("upsert,", "scd2,")
+SEQ = "  contract: {sequence: [modified_at]}"
+
+
+def test_scd2_with_one_sequence_column():
+    f = feed(SCD2, SEQ)
+    assert f.apply.mode == "scd2" and f.patterns.contract.sequence == ("modified_at",)
+    f = feed(
+        SCD2.replace("scd2,", "scd2, deletes: tombstone,"),
+        "  contract: {sequence: [modified_at], deletes: tombstone, flag_column: is_deleted}",
+    )
+    assert f.apply.deletes == "tombstone"
+
+
+@pytest.mark.parametrize(
+    "sections, contract, message",
+    [
+        (SCD2, "", "exactly one source.contract.sequence"),
+        (SCD2, "  contract: {sequence: [modified_at, version]}", "exactly one"),
+        (SCD2 + "compare: {mode: columns, columns: [name]}", SEQ, "needs compare.mode: row_hash"),
+        (
+            SCD2.replace("scd2,", "scd2, deletes: missing_keys,"),
+            "  contract: {delivery: complete, sequence: [m]}",
+            "use tombstones",
+        ),
+        (SCD2.replace("[customer_id]}", "[customer_id], duplicates: latest}"), SEQ, "keeps every version"),
+    ],
+)
+def test_scd2_needs_a_single_source_sequence(sections, contract, message):
+    with pytest.raises(ConfigError, match=message):
+        feed(sections, contract)
 
 
 def test_soft_delete_flag_is_a_declared_source_capability():

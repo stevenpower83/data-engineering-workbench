@@ -42,8 +42,10 @@ A strategy writes one batch's DataFrame, already carrying audit columns, to a br
 ## Add an apply mode
 
 1. Add a class to `src/workbench/apply/` that subclasses `Applier`, sets `name`, and implements
-   `apply(spark, delivery, feed, batch_id, pipeline_run_id) -> ApplyOutcome`. Applying the same
-   batch twice must change nothing, and the counts must come from the data, not be estimated.
+   `apply(spark, delivery, feed, batch_id, pipeline_run_id, accepted=None) -> ApplyOutcome`.
+   Applying the same batch twice must change nothing, and the counts must come from the data, not
+   be estimated. Set `needs_history = True` if the mode rebuilds from every delivery already
+   applied to the target; the runner then passes those bronze rows as `accepted` (as `scd2` does).
 2. Register it in `APPLIERS`, move its name from `PLANNED["apply.mode"]` to `APPLY_MODES` in
    `workbench/patterns.py`, and add its combination rules to `validate_patterns`.
 3. Add Spark tests in `tests/spark/` (they run locally with `uv sync --extra spark` and Java 17,

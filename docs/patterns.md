@@ -32,7 +32,7 @@ A feed without these sections behaves exactly as before: bronze keeps every deli
 | Range replacement (`apply.mode: range_replace`) | ⏳ Planned (milestone 3) |
 | Snapshot missing-key deletes, explicit tombstones (`apply.deletes`), with a delete limit | ✅ Implemented; verified on local Delta |
 | All-keys and historical range-count reconciliation | ⏳ Planned (milestone 5) |
-| SCD2 history (`apply.mode: scd2`) | ⏳ Planned (milestone 6) |
+| SCD2 history (`apply.mode: scd2`): versions dated by the source, late arrivals, tombstones, replay | ✅ Implemented; verified on local Delta |
 | CDC / delta-token extraction (`extract.mode: cdc`) | ⏳ Extension contract only |
 
 Planned values are named in the code (`workbench.patterns.PLANNED`), so a feed that uses one fails
@@ -141,7 +141,7 @@ only ever compares two versions of the same key, so a collision could at worst m
 
 ```yaml
 apply:
-  mode: upsert                         # upsert (implemented) | range_replace, scd2 (planned)
+  mode: upsert                         # upsert | scd2 | range_replace (planned)
   table: sis_current.enrolments        # must differ from bronze.table
   deletes: none                        # none (default) | missing_keys | tombstone
   max_delete_fraction: 0.2             # missing_keys only: refuse to delete more than this share
@@ -174,6 +174,31 @@ so they commit atomically with the inserts and updates, and `deleted` is counted
 and in `ctl.stage_log`. Replaying the batch deletes nothing more. When a refused delivery is
 genuine (the source really dropped that many records), raise `max_delete_fraction` for one run.
 
+### SCD2 history
+
+`apply.mode: scd2` keeps **one row per version** of each key, so you can ask what a record looked
+like at any time. The contract:
+
+| Aspect | Rule |
+|---|---|
+| Business key | `match.keys` (system-qualified if set) |
+| History-triggering attributes | the compared columns: `compare.columns`, or every non-key column except the sequence (and the tombstone flag). A row equal to the version before it isn't a new version |
+| Effective dating | `_valid_from` is the row's `source.contract.sequence` value (exactly one column), **never the load time**. `_valid_to` is the next version's `_valid_from` (exclusive), NULL on the latest. `_is_current` marks the latest version unless the key is deleted |
+| Ordering | by sequence. Rows sharing a key and sequence must be identical, within a delivery and across deliveries; otherwise the delivery is rejected (a correction needs a new sequence value) |
+| Late arrivals | inserted into their place, splitting the version that covered that time; a version made redundant by a late arrival is removed (`removed` in the evidence) |
+| Deletes | `deletes: tombstone` closes the version before it and keeps a `_is_deleted` row dated by the tombstone, so the history shows when the key went. A later version reopens the key. `missing_keys` isn't allowed: a missing key has no source time to close its history at |
+| Replay | applying a batch again produces the same history, so nothing is written |
+| Lineage | each version's `_batch_id` is the batch that first delivered it |
+
+**How it stays correct.** For each key a batch touches, the history is rebuilt from every delivery
+already applied to the target (the bronze rows of batches whose `apply` succeeded) plus the new
+batch, and only the difference from the stored history is written, in one MERGE (insert, re-date
+or remove versions). Rebuilding from bronze rather than from the stored history matters: the stored
+history has already collapsed unchanged versions, so it can't place a late change that falls
+between two equal versions. The cost is reading those keys' earlier deliveries from bronze on each
+apply. A changed comparison fails, as with `upsert`; `on_spec_change: update_all` rebuilds every
+key from bronze once.
+
 ## Valid and invalid combinations
 
 Checked when a feed is parsed, before anything runs (`workbench.patterns.validate_patterns`).
@@ -193,6 +218,8 @@ Checked when a feed is parsed, before anything runs (`workbench.patterns.validat
 | `apply.deletes: missing_keys` on a source that isn't a consistent snapshot (`odata`) | ❌ | records can shift between pages, so a key can look missing |
 | `apply.deletes: tombstone` without `source.contract.deletes: tombstone`, or the reverse | ❌ | tombstones would be ignored, or applied as ordinary rows |
 | `apply.max_delete_fraction` without `missing_keys`, or outside (0, 1] | ❌ | |
+| `apply.mode: scd2` without exactly one `source.contract.sequence` column | ❌ | the sequence is each version's effective time |
+| `apply.mode: scd2` with `compare.mode` other than `row_hash`, `deletes: missing_keys` or `duplicates: latest` | ❌ | the hash identifies a version; a missing key has no effective time; every version is kept |
 | `apply.table` equal to `bronze.table` | ❌ | bronze keeps deliveries unchanged |
 | an `extract.mode` the source type doesn't support | ❌ | e.g. `watermark` on `http_file` |
 | any planned value | ❌ "planned, not implemented yet" | never half-accepted |
@@ -238,7 +265,7 @@ same contracts, after checking that platform's MERGE and transaction behaviour.
 | **Delete events** (the source sends a tombstone row) | as above | business key | row hash | `upsert` | `tombstone` |
 | **Hard deletes, no CDC** | complete, consistent snapshot; or watermark plus all-keys reconciliation | business key | row hash | `upsert` | `missing_keys`, only on a validated complete population |
 | **Historical range repairs** | bounded range *(planned)* | business key | row hash | `range_replace` *(planned)* | inside the declared range only |
-| **Slowly changing dimensions** | any of the above | business key | row hash over the tracked attributes | `scd2` *(planned)* | close the current row *(planned)* |
+| **Slowly changing dimensions** | any of the above, with a source sequence | business key | row hash over the tracked attributes | `scd2` | `tombstone` closes the current row |
 
 ## Recovery and control
 
@@ -297,15 +324,7 @@ deliberately, by hand).
 | 3. Range reload | `extract.mode: range` with explicit bounds; `apply.mode: range_replace` | only rows inside the range change; a key moving across the boundary fails clearly; reruns are idempotent |
 | 4. Deletes ✅ | `apply.deletes: missing_keys` (complete, consistent snapshots only) and `tombstone` | empty and incomplete deliveries are refused; deletes are scoped and counted |
 | 5. Reconciliation | all-keys and range-count reconciliation as checks that produce repair candidates | limits above are reported with the result |
-| 6. SCD2 | `apply.mode: scd2` | the history contract below holds under replay and late arrivals |
-
-**SCD2 contract (milestone 6).** Business key: `match.keys`. History-triggering attributes:
-`compare.columns`. Effective dating: `valid_from` from `source.contract.sequence` (never the load
-time), `valid_to` exclusive, NULL on the current row, plus `is_current`. Change ordering: by
-sequence, ties rejected as today. Late-arriving changes: inserted into the right place in the
-history, splitting the version that covered that time. Deletes: close the current row (tombstone
-or validated missing key) and keep the history. Replay: applying a batch twice changes nothing,
-because each version is identified by key + sequence + row hash.
+| 6. SCD2 ✅ | `apply.mode: scd2` | the history contract ([above](#scd2-history)) holds under replay and late arrivals |
 
 **CDC extension contract.** A CDC or delta-token source supplies an extractor with
 `extract_modes = ("cdc",)` that lands an ordered change set (operation, key, sequence, after-image)

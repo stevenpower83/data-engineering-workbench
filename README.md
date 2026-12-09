@@ -90,7 +90,7 @@ flowchart LR
 | **Feeds are configuration** | One YAML file per source. New feeds of an existing type need no code. |
 | **New sources plug in** | A second source type, OData, was added as one extractor class: the load side, notebooks and pipeline didn't change. dbt joins both systems in one mart. |
 | **Replay-safe by design** | Content-based batch identity: the same file is skipped, a new one is appended, an interrupted load resumes. A failed dbt run is resumed by the next run without extracting again. |
-| **Record handling as configuration** | Extract, match, compare and apply are separate feed settings, with an explicit source contract. A current-state upsert rejects null keys and ambiguous duplicates, compares with a typed, versioned SHA-256 row hash, and records inserted / updated / unchanged / stale counts. [Read the patterns](docs/patterns.md). |
+| **Record handling as configuration** | Extract, match, compare and apply are separate feed settings, with an explicit source contract. Current-state upsert or SCD2 history: null keys and ambiguous duplicates are rejected, changes are found with a typed, versioned SHA-256 row hash, deletes need the source promise that makes them safe, and every apply records its counts. [Read the patterns](docs/patterns.md). |
 | **Lineage on every row** | `_batch_id`, `_source_file`, `_ingested_at`, `_pipeline_run_id` link each row to its file, its Fabric run and the dbt run it triggered. |
 | **dbt owns transformation** | Sources over bronze, staging and gold marts with tests, reconciliation and freshness, CI on every pull request, production runs from the Fabric pipeline. |
 | **Runs like production** | A daily schedule as code, an email alert on failure, retries, a shared Spark session, concurrency 1, monitoring in Fabric's Monitor hub, the dbt token in Azure Key Vault. |
@@ -166,6 +166,7 @@ record-handling example also need `uv sync --extra spark` and Java 17 (see
 | Record handling: match, compare and current-state upsert, replay-safe, with stage tracking | ✅ Verified on local Delta and in Fabric |
 | Resume a failed apply or dbt run without extracting again | ✅ Verified |
 | Deletes: tombstones and missing keys from complete snapshots, with a delete limit | ✅ Verified on local Delta |
-| Watermark and range extraction, reconciliation, SCD2 ([milestones](docs/patterns.md#planned-increments)) | ⏳ Planned |
+| SCD2 history dated by the source, with late arrivals, tombstones and replay | ✅ Verified on local Delta |
+| Watermark and range extraction, reconciliation ([milestones](docs/patterns.md#planned-increments)) | ⏳ Planned |
 | PostgreSQL source | ⏳ Planned |
 | CD from GitHub Actions with OIDC, then an integration test that reads the tables back | ✅ Verified |

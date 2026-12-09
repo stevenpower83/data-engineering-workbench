@@ -191,3 +191,29 @@ def test_a_rejected_delivery_is_recorded_and_bronze_keeps_it(spark, env):
     assert (record["status"], record["rejected"]) == ("failed", 2)
     assert spark.table(feed.bronze.table).count() == 3  # the delivery is kept as evidence
     assert not spark.catalog.tableExists(feed.apply.table)
+
+
+def test_scd2_rebuilds_late_arrivals_from_the_deliveries_in_bronze(spark, env):
+    _, zone, extractor, n = env
+    feed = parse_feed(
+        f"""
+name: customers_h{n}
+system: crm
+source: {{type: http_file, uri: "https://example.test/h.parquet", format: parquet,
+          contract: {{sequence: [day]}}}}
+bronze: {{table: crm.customers_h{n}, strategy: append_batch}}
+match: {{keys: [customer_id]}}
+apply: {{mode: scd2, table: crm_history.customers_h{n}}}
+""",
+        env={},
+    )
+    spark.sql("CREATE SCHEMA IF NOT EXISTS crm_history")
+    for rows in ([(1, "new", 1)], [(1, "new", 7)], [(1, "paused", 4)]):  # day 4 arrives last
+        extractor.rows = [{"customer_id": k, "status": s, "day": d} for k, s, d in rows]
+        run(spark, feed, zone, transform=False)
+    history = spark.table(feed.apply.table).orderBy("_valid_from").collect()
+    assert [(r["status"], r["_valid_from"], r["_valid_to"]) for r in history] == [
+        ("new", 1, 4),
+        ("paused", 4, 7),
+        ("new", 7, None),  # only recoverable from the day-7 delivery kept in bronze
+    ]
