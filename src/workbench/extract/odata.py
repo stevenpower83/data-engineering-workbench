@@ -126,9 +126,18 @@ class ODataExtractor:
 
     def source_count(self) -> int | None:
         """The service's own count of the entity set (`$count`, within the window's $filter if any),
-        or None if it doesn't support it."""
+        or None if it doesn't support it. Only `$filter` and `$search` carry over from the feed URI:
+        options like `$select`, `$orderby`, `$top` and `$skip` aren't valid on `/$count`, and some
+        services reject them. Custom options (no `$`, such as SAP's `sap-client`) are kept."""
         parsed = urlparse(self.uri)
-        count_url = parsed._replace(path=parsed.path.rstrip("/") + "/$count").geturl()
+        query = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if not k.startswith("$") or k in ("$filter", "$search")
+        ]
+        count_url = parsed._replace(
+            path=parsed.path.rstrip("/") + "/$count", query=urlencode(query, quote_via=quote, safe="$'(),:")
+        ).geturl()
         try:
             request = urllib.request.Request(count_url, headers={"Accept": "text/plain"})
             with urllib.request.urlopen(request, timeout=self.timeout) as response:

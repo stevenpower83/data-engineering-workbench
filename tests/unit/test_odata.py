@@ -52,6 +52,22 @@ def test_one_extractor_reads_the_source_once(service, tmp_path):
     assert len(data_requests) == 3
 
 
+def test_a_feed_uri_with_select_and_filter_lands_with_the_count_verified(service, tmp_path):
+    uri = service.url + "?$select=CustomerID,Country&$filter=CustomerID%20ge%20'C031'&sap-client=100"
+    landed = ODataExtractor(uri).land(tmp_path / "batch")
+    lines = landed.path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 15 and json.loads(lines[0]) == {"CustomerID": "C031", "Country": "Australia"}
+    (count_request,) = [p for p in service.requests if "/$count" in p]
+    assert "$filter" in count_request and "sap-client=100" in count_request and "$select" not in count_request
+
+
+def test_a_filtered_feed_uri_still_fails_on_a_count_mismatch(service, tmp_path):
+    service.count_override = 14
+    uri = service.url + "?$select=CustomerID&$filter=CustomerID%20ge%20'C031'&$orderby=CustomerID%20asc"
+    with pytest.raises(IntegrityError, match="counts 14"):
+        ODataExtractor(uri).land(tmp_path / "batch")
+
+
 def test_rejects_non_http_uris():
     with pytest.raises(ValueError):
         ODataExtractor("ftp://example.test/Customers")
