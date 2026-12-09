@@ -1,6 +1,6 @@
 name: Deploy to Fabric
 
-# Deploys main to a Fabric workspace, then runs a feed as a smoke test.
+# Deploys main to a Fabric workspace, then runs a feed end to end as an integration test.
 # Sign-in uses GitHub OIDC (workload identity federation): no client secret exists anywhere.
 # One-time setup: docs/ci-cd.md. Tenant values are environment *secrets*, not variables, because
 # this repository's workflow logs are public and secrets are masked in them.
@@ -60,5 +60,7 @@ jobs:
         run: uv run python -m deploy plan --env "$TARGET"
       - name: Deploy
         run: uv run python -m deploy deploy --env "$TARGET"
-      - name: Smoke test
-        run: uv run python -m deploy run --env "$TARGET" --feed jaffle_orders
+      - name: Integration test
+        # Runs a feed with an apply stage end to end, then reads the control tables, bronze and the
+        # current-state table back from OneLake and checks they agree with what the run reported.
+        run: uv run python -m deploy verify --env "$TARGET" --feed northwind_customers
