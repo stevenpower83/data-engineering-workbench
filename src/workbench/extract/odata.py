@@ -36,6 +36,7 @@ class ODataExtractor:
     # $filter on the window (workbench.extract.window), in the service's OData version.
     extract_modes = ("snapshot", "watermark", "range")
     consistent_snapshot = False
+    reconcile_modes = ("keys", "ranges")  # keys(): $select on the keys; ranges: $count per window
 
     def __init__(self, uri: str, timeout: int = 60, *, window: Window | None = None, v2: bool | None = None):
         if urlparse(uri).scheme not in ("http", "https"):
@@ -69,6 +70,11 @@ class ODataExtractor:
         if not rows or rows[0].get(column) is None:
             return None
         return canonical(kind, rows[0][column])
+
+    def keys(self, columns: tuple[str, ...]) -> list[tuple]:
+        """Every key in the entity set (within the feed URI's own filter), reading only the key columns."""
+        reader = ODataExtractor(_with_query(self.base_uri, {"$select": ",".join(columns)}), self.timeout)
+        return [tuple(r.get(c) for c in columns) for r in reader.records()]
 
     def windowed(self, window: Window) -> ODataExtractor:
         """The same entity set, read only inside `window`."""

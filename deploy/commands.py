@@ -377,6 +377,7 @@ EVIDENCE_KEYS = (
     "window",
     "checkpoint",
     "checkpoint_advanced",
+    "mismatches",
     "reason",
 )
 # The run's outcome is the ingestion outcome: Load bronze's when it ran, else Land batch's.
@@ -409,7 +410,7 @@ def _print_activities(
             continue
         if activity["activityName"] == "Each feed":
             continue
-        print(f"{indent}- {activity['activityName']:<18} {activity['status']:<10} {seconds:6.0f}s")
+        print(f"{indent}- {activity['activityName']:<20} {activity['status']:<10} {seconds:6.0f}s")
         exit_value = (output.get("result") or {}).get("exitValue")
         if exit_value and activity["status"] == "Succeeded":
             result = json.loads(exit_value)

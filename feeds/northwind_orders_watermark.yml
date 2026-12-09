@@ -25,3 +25,14 @@ match:
 apply:
   mode: upsert
   table: northwind_current.orders
+
+# Incremental reads can't see hard deletes or rows that changed without moving the watermark, so
+# every run also compares the source with the target: the whole key set, and order counts per
+# month. Differences become repair candidates (ctl.repair_candidate); nothing is changed.
+reconcile:
+  keys: true
+  ranges:
+    column: OrderDate
+    every: month
+    from: "1996-07-01T00:00:00Z"
+    to: "1998-06-01T00:00:00Z"

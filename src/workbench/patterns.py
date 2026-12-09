@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from workbench.extract.window import KINDS, WindowError, behind, canonical, is_after
+from workbench.extract.window import KINDS, PERIODS, WindowError, behind, canonical, is_after, periods
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 STATUS_DOC = "docs/patterns.md#status"
@@ -103,12 +103,33 @@ class ApplyConfig:
 
 
 @dataclass(frozen=True)
+class RangeCounts:
+    """Compare source and target row counts per period of one column, over [lower, upper)."""
+
+    column: str
+    kind: str
+    every: str | int  # timestamp: day | month | year; integer: a step
+    lower: str
+    upper: str
+
+
+@dataclass(frozen=True)
+class ReconcileConfig:
+    """Checks that compare the source with the target and record repair candidates. Never destructive."""
+
+    keys: bool = False  # all-keys: the source's key set against the target's live keys
+    ranges: RangeCounts | None = None
+    fail_on_mismatch: bool = False  # fail the pipeline activity when a check finds differences
+
+
+@dataclass(frozen=True)
 class RecordPatterns:
     contract: SourceContract = field(default_factory=SourceContract)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     match: MatchConfig | None = None
     compare: CompareConfig | None = None
     apply: ApplyConfig | None = None
+    reconcile: ReconcileConfig | None = None
 
 
 def _mapping(raw: Any, where: str) -> Mapping:
@@ -209,7 +230,10 @@ def parse_patterns(raw_source: Mapping, raw_feed: Mapping) -> RecordPatterns:
         if "max_delete_fraction" in a and apply.deletes != "missing_keys" and apply.mode != "range_replace":
             raise PatternError("apply.max_delete_fraction only applies to deletes: missing_keys and range_replace")
 
-    patterns = RecordPatterns(contract=contract, extract=extract, match=match, compare=compare, apply=apply)
+    reconcile = _parse_reconcile(raw_feed["reconcile"]) if "reconcile" in raw_feed else None
+    patterns = RecordPatterns(
+        contract=contract, extract=extract, match=match, compare=compare, apply=apply, reconcile=reconcile
+    )
     validate_patterns(patterns)
     return patterns
 
@@ -260,6 +284,43 @@ def _parse_extract(e: Mapping) -> ExtractConfig:
     return ExtractConfig(mode, column[0], kind, lower=lower, upper=upper)
 
 
+MAX_PERIODS = 500  # one source count request per period
+
+
+def _parse_reconcile(raw: Any) -> ReconcileConfig:
+    r = _mapping(raw, "reconcile")
+    _unknown_keys(r, ("keys", "ranges", "fail_on_mismatch"), "reconcile")
+    ranges = None
+    if r.get("ranges") is not None:
+        g = _mapping(r["ranges"], "reconcile.ranges")
+        _unknown_keys(g, ("column", "type", "every", "from", "to"), "reconcile.ranges")
+        column = _names(g.get("column"), "reconcile.ranges.column")
+        if len(column) != 1:
+            raise PatternError("reconcile.ranges needs one column")
+        kind = g.get("type", "timestamp")
+        if kind not in KINDS:
+            raise PatternError(f"reconcile.ranges.type must be one of {list(KINDS)}, got {kind!r}")
+        every = g.get("every")
+        if kind == "timestamp" and every not in PERIODS:
+            raise PatternError(f"reconcile.ranges.every must be one of {list(PERIODS)} for timestamps, got {every!r}")
+        if kind == "integer" and (isinstance(every, bool) or not isinstance(every, int) or every < 1):
+            raise PatternError("reconcile.ranges.every must be a positive step for integers")
+        try:
+            lower, upper = canonical(kind, g.get("from")), canonical(kind, g.get("to"))
+        except WindowError as exc:
+            raise PatternError(f"reconcile.ranges: {exc}") from None
+        if not is_after(kind, upper, lower):
+            raise PatternError("reconcile.ranges.to must be after reconcile.ranges.from")
+        if len(periods(kind, lower, upper, every, limit=MAX_PERIODS + 1)) > MAX_PERIODS:
+            raise PatternError(f"reconcile.ranges covers more than {MAX_PERIODS} periods; use a longer `every`")
+        assert every is not None
+        ranges = RangeCounts(column[0], kind, every, lower, upper)
+    keys = bool(r.get("keys", False))
+    if not keys and ranges is None:
+        raise PatternError("reconcile needs keys: true, ranges, or both")
+    return ReconcileConfig(keys=keys, ranges=ranges, fail_on_mismatch=bool(r.get("fail_on_mismatch", False)))
+
+
 def validate_patterns(p: RecordPatterns) -> None:
     """Reject combinations that are meaningless or unsafe, before any work starts."""
     problems: list[str] = []
@@ -272,6 +333,8 @@ def validate_patterns(p: RecordPatterns) -> None:
     if p.apply is None:
         if p.match or p.compare:
             problems.append("match and compare only take effect with an apply section")
+        if p.reconcile:
+            problems.append("reconcile compares the source with the apply target; it needs an apply section")
     else:
         if p.match is None:
             problems.append(f"apply.mode: {p.apply.mode} needs match.keys to identify records")

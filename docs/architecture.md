@@ -74,7 +74,9 @@ notebook's exit value) → *Load bronze* (notebook) → *Apply records* (noteboo
 apply to the current-state or SCD2 history table; skipped for feeds without an `apply` section) → *Transform
 dbt* (notebook: refresh the lakehouse SQL endpoint, then run the dbt Production job and wait). A
 batch already in bronze still goes through the If condition when a later stage hasn't succeeded
-for it (`resume_downstream`); each notebook then skips what's already done. The notebooks share one Spark
+for it (`resume_downstream`); each notebook then skips what's already done. Finally, for feeds with a
+`reconcile` section, *Reconcile configured* runs *Reconcile* (notebook: source keys and per-period
+counts against the target, recorded as repair candidates), whether or not there was a new batch. The notebooks share one Spark
 session (`sessionTag`, plus high concurrency for pipeline notebooks). The ingestion and apply steps
 retry on transient errors (they're replay-safe); the dbt step doesn't. The pipeline runs one at a time. The notebooks return JSON evidence, which appears in the Monitor
 hub and in `python -m deploy run`.

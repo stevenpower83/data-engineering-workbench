@@ -80,6 +80,7 @@ LAND = notebook(
     "from workbench.runner import land_batch\n\n"
     "config, zone = setup(feed, pipeline_run_id)\n"
     "result = land_batch(spark, config, zone, pipeline_run_id, transform_configured=platform().dbt is not None)\n"
+    'result["reconcile"] = config.patterns.reconcile is not None  # read by the pipeline step Reconcile configured\n'
     "print(json.dumps(result, indent=2, default=str))\n",
 )
 
@@ -144,11 +145,27 @@ APPLY = notebook(
     "print(json.dumps(result, indent=2, default=str))\n",
 )
 
+RECONCILE = notebook(
+    "Reconcile",
+    "Compares the source with the feed's apply target, when the feed has a `reconcile` section: the\n"
+    "source's key set against the target's live keys, and/or row counts per period. Records findings in\n"
+    "`ctl.reconciliation` and repair candidates in `ctl.repair_candidate`; never changes a target. Fails\n"
+    "only with `reconcile.fail_on_mismatch`. Run by pl_ingest_feed after the batch stages (docs/patterns.md).",
+    'feed = "jaffle_orders"\npipeline_run_id = "manual"\n',
+    "import json\n\n"
+    "from workbench.notebook import setup\n"
+    "from workbench.runner import reconcile_feed\n\n"
+    "config, _ = setup(feed, pipeline_run_id)\n"
+    "result = reconcile_feed(spark, config, pipeline_run_id)\n"
+    "print(json.dumps(result, indent=2, default=str))\n",
+)
+
 NOTEBOOKS = {
     "nb_land_batch": LAND,
     "nb_load_bronze": LOAD,
     "nb_apply_records": APPLY,
     "nb_transform_dbt": TRANSFORM,
+    "nb_reconcile": RECONCILE,
 }
 
 
@@ -248,6 +265,27 @@ PIPELINE = {
                             "0.01:30:00",
                             0,
                             depends_on="Apply records",
+                        ),
+                    ],
+                    "ifFalseActivities": [],
+                },
+            },
+            # Whether or not there was a new batch: reconciliation compares the source with the target
+            # as it stands. Only for feeds with a reconcile section (Land batch reports it).
+            {
+                "name": "Reconcile configured",
+                "type": "IfCondition",
+                "dependsOn": [{"activity": "New batch to load", "dependencyConditions": ["Succeeded"]}],
+                "typeProperties": {
+                    "expression": {"value": f"@equals({EXIT}.reconcile, true)", "type": "Expression"},
+                    "ifTrueActivities": [
+                        notebook_activity(
+                            "Reconcile",
+                            "nb_reconcile.Notebook",
+                            "Source vs target: key sets and period counts; records repair candidates.",
+                            {"feed": "@pipeline().parameters.feed", "pipeline_run_id": "@pipeline().RunId"},
+                            "0.00:30:00",
+                            1,
                         ),
                     ],
                     "ifFalseActivities": [],

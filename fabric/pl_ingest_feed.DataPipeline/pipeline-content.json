@@ -200,6 +200,61 @@
                     ],
                     "ifFalseActivities": []
                 }
+            },
+            {
+                "name": "Reconcile configured",
+                "type": "IfCondition",
+                "dependsOn": [
+                    {
+                        "activity": "New batch to load",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "typeProperties": {
+                    "expression": {
+                        "value": "@equals(json(activity('Land batch').output.result.exitValue).reconcile, true)",
+                        "type": "Expression"
+                    },
+                    "ifTrueActivities": [
+                        {
+                            "name": "Reconcile",
+                            "type": "TridentNotebook",
+                            "dependsOn": [],
+                            "description": "Source vs target: key sets and period counts; records repair candidates.",
+                            "policy": {
+                                "timeout": "0.00:30:00",
+                                "retry": 1,
+                                "retryIntervalInSeconds": 60,
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "typeProperties": {
+                                "notebookId": "45e777ac-da56-4a49-9011-7f4a6e2d5b7a",
+                                "workspaceId": "00000000-0000-0000-0000-000000000000",
+                                "sessionTag": "workbench_ingest",
+                                "parameters": {
+                                    "feed": {
+                                        "value": {
+                                            "value": "@pipeline().parameters.feed",
+                                            "type": "Expression"
+                                        },
+                                        "type": "string"
+                                    },
+                                    "pipeline_run_id": {
+                                        "value": {
+                                            "value": "@pipeline().RunId",
+                                            "type": "Expression"
+                                        },
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    ],
+                    "ifFalseActivities": []
+                }
             }
         ]
     }

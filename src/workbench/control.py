@@ -475,3 +475,59 @@ class Windows:
             .execute()
         )
         return True
+
+
+# --- Reconciliation ----------------------------------------------------------------------------
+# One row per check run (ctl.reconciliation) and one per repair candidate (ctl.repair_candidate).
+# Findings, not actions: nothing here changes a target.
+
+RECONCILIATION_TABLE = "ctl.reconciliation"
+CANDIDATE_TABLE = "ctl.repair_candidate"
+MAX_CANDIDATES = 100_000  # per check; the count in ctl.reconciliation is always complete
+
+
+def record_reconciliation(
+    spark,
+    *,
+    feed: str,
+    pipeline_run_id: str,
+    kind: str,
+    source_count: int,
+    target_count: int,
+    mismatches: int,
+    detail: str,
+    limits: str,
+    candidates: list[tuple],  # (kind, key_json, range_from, range_to, source_count, target_count)
+    table: str = RECONCILIATION_TABLE,
+    candidate_table: str = CANDIDATE_TABLE,
+) -> None:
+    from pyspark.sql import functions as F
+
+    for t in (table, candidate_table):
+        spark.sql(f"CREATE SCHEMA IF NOT EXISTS {t.split('.')[0]}")
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {table} (feed STRING NOT NULL, kind STRING NOT NULL, checked_at TIMESTAMP NOT "
+        "NULL, pipeline_run_id STRING, source_count BIGINT, target_count BIGINT, mismatches BIGINT, detail STRING, "
+        "limits STRING) USING DELTA"
+    )
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {candidate_table} (feed STRING NOT NULL, pipeline_run_id STRING, "
+        "kind STRING NOT NULL, key STRING, range_from STRING, range_to STRING, source_count BIGINT, "
+        "target_count BIGINT, found_at TIMESTAMP NOT NULL) USING DELTA"
+    )
+    spark.createDataFrame(
+        [(feed, kind, pipeline_run_id, source_count, target_count, mismatches, detail, limits)],
+        "feed string, kind string, pipeline_run_id string, source_count bigint, target_count bigint, "
+        "mismatches bigint, detail string, limits string",
+    ).withColumn("checked_at", F.current_timestamp()).write.format("delta").mode("append").option(
+        "mergeSchema", "false"
+    ).saveAsTable(table)
+    if candidates:
+        rows = [(feed, pipeline_run_id, *c) for c in candidates[:MAX_CANDIDATES]]
+        spark.createDataFrame(
+            rows,
+            "feed string, pipeline_run_id string, kind string, key string, range_from string, range_to string, "
+            "source_count bigint, target_count bigint",
+        ).withColumn("found_at", F.current_timestamp()).write.format("delta").mode("append").saveAsTable(
+            candidate_table
+        )

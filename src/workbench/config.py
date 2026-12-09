@@ -168,6 +168,13 @@ def parse_feed(text: str, env: Mapping[str, str] | None = None) -> FeedConfig:
             f"apply.deletes: missing_keys needs a consistent snapshot, and a {source_type!r} delivery isn't one "
             "(docs/patterns.md#source-contract-what-the-source-promises)"
         )
+    reconcile = patterns.reconcile
+    if reconcile:
+        can = getattr(EXTRACTORS[source_type], "reconcile_modes", ())
+        wanted = (("keys",) if reconcile.keys else ()) + (("ranges",) if reconcile.ranges else ())
+        unsupported = [w for w in wanted if w not in can]
+        if unsupported:
+            raise ConfigError(f"reconcile {unsupported} isn't supported by source type {source_type!r}")
     if patterns.apply and patterns.apply.table.lower() == table.lower():
         raise ConfigError("apply.table must differ from bronze.table: bronze keeps every delivery unchanged")
 

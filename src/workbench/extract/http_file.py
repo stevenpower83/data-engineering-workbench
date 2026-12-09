@@ -41,6 +41,7 @@ class HttpFileExtractor:
     # is a source contract (`source.contract.delivery`), not something the extractor can know.
     extract_modes = ("snapshot",)
     consistent_snapshot = True
+    reconcile_modes: tuple[str, ...] = ()  # one object: a missing-key delete (complete snapshot) covers it
 
     def __init__(self, uri: str, timeout: int = 60):
         if urlparse(uri).scheme not in ("http", "https"):
