@@ -1,11 +1,20 @@
 """ODataExtractor against a real local OData service (tests/mocks/odata_server.py), no urllib mocks."""
 
 import json
+import urllib.error
 
 import pytest
 
 from tests.mocks.odata_server import CUSTOMERS, ODataMock
-from workbench.extract import IntegrityError, ODataExtractor
+from workbench.extract import IntegrityError, ODataExtractor, retry
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch):
+    """Retry waits are recorded instead of slept."""
+    recorded: list[float] = []
+    monkeypatch.setattr(retry, "_sleep", recorded.append)
+    return recorded
 
 
 @pytest.fixture(params=["v4", "v2"])
@@ -66,6 +75,27 @@ def test_a_filtered_feed_uri_still_fails_on_a_count_mismatch(service, tmp_path):
     uri = service.url + "?$select=CustomerID&$filter=CustomerID%20ge%20'C031'&$orderby=CustomerID%20asc"
     with pytest.raises(IntegrityError, match="counts 14"):
         ODataExtractor(uri).land(tmp_path / "batch")
+
+
+def test_a_dropped_connection_is_retried_and_the_landing_succeeds(service, tmp_path, waits):
+    service.fail_once("drop")
+    landed = ODataExtractor(service.url).land(tmp_path / "batch")
+    assert len(landed.path.read_text(encoding="utf-8").splitlines()) == 45
+    assert waits == [1.0]
+
+
+def test_retry_after_is_honoured(service, waits):
+    service.fail_once(429, retry_after="7")
+    assert len(ODataExtractor(service.url).records()) == 45
+    assert waits == [7.0]
+
+
+def test_a_failure_that_persists_fails_after_three_retries(service, waits):
+    for _ in range(4):
+        service.fail_once(503)
+    with pytest.raises(urllib.error.HTTPError, match="503"):
+        ODataExtractor(service.url).records()
+    assert waits == [1.0, 2.0, 4.0]
 
 
 def test_rejects_non_http_uris():

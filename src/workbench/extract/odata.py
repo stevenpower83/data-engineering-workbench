@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse
 
 from workbench.extract.http_file import IntegrityError, LandedFile
+from workbench.extract.retry import urlopen
 from workbench.extract.window import Window, canonical, odata_filter
 
 log = logging.getLogger(__name__)
@@ -90,7 +91,7 @@ class ODataExtractor:
 
     def _get(self, url: str) -> dict:
         request = urllib.request.Request(url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+        with urlopen(request, timeout=self.timeout) as response:
             return json.load(response)
 
     def records(self) -> list[dict]:
@@ -140,7 +141,7 @@ class ODataExtractor:
         ).geturl()
         try:
             request = urllib.request.Request(count_url, headers={"Accept": "text/plain"})
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urlopen(request, timeout=self.timeout) as response:
                 return int(response.read().decode().strip())
         except (OSError, ValueError):
             return None
