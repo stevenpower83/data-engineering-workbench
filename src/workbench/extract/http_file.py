@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
+from workbench.extract.retry import urlopen
 from workbench.identity import fingerprint_from_headers
 
 log = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ class HttpFileExtractor:
     def fingerprint(self) -> str:
         """Identify the content with an HTTP HEAD request (no download)."""
         request = urllib.request.Request(self.uri, method="HEAD")
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+        with urlopen(request, timeout=self.timeout) as response:
             return fingerprint_from_headers(dict(response.headers))
 
     def land(self, folder: Path) -> LandedFile:
@@ -64,7 +65,7 @@ class HttpFileExtractor:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / self.file_name
         digest, size = hashlib.md5(), 0
-        with urllib.request.urlopen(self.uri, timeout=self.timeout) as response, open(target, "wb") as out:
+        with urlopen(self.uri, timeout=self.timeout) as response, open(target, "wb") as out:
             expected_md5 = response.headers.get("Content-MD5")
             expected_len = response.headers.get("Content-Length")
             while chunk := response.read(_CHUNK):

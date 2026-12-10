@@ -4,6 +4,7 @@ Serves the v4 payload shape by default, or SAP Gateway's v2 shape with `version=
 query options bounded reads use: `$filter` with `ge`/`gt`/`le`/`lt` terms joined by `and`
 (integers, v4 timestamps or v2 `datetime'…'` literals), `$orderby <col> desc|asc`, `$top`, `$select`.
 Like strict services, `/$count` rejects `$select`, `$orderby`, `$top`, `$skip` and `$expand` (400).
+`fail_once()` makes the next request fail with a status code or a dropped connection.
 
     uv run python tests/mocks/odata_server.py          # http://127.0.0.1:8765/odata/Customers
 """
@@ -69,11 +70,23 @@ class ODataMock:
         self.rows, self.entity_set, self.page_size, self.version = rows, entity_set, page_size, version
         self.count_override: int | None = None  # set to make $count disagree with the data
         self.requests: list[str] = []
+        self.failures: list[tuple[int | str, str | None]] = []  # queued by fail_once()
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 mock.requests.append(self.path)
+                if mock.failures:
+                    failure, retry_after = mock.failures.pop(0)
+                    if failure == "drop":  # close the connection without a response
+                        self.close_connection = True
+                        return None
+                    self.send_response(int(failure))
+                    if retry_after is not None:
+                        self.send_header("Retry-After", retry_after)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 url = urlparse(self.path)
                 query = {k: v[0] for k, v in parse_qs(url.query).items()}
                 rows = [r for r in mock.rows if _matches(r, query["$filter"])] if "$filter" in query else mock.rows
@@ -112,6 +125,10 @@ class ODataMock:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+    def fail_once(self, failure: int | str = 503, retry_after: str | None = None) -> None:
+        """Fail the next request with HTTP `failure` (and `Retry-After`), or drop it with `"drop"`."""
+        self.failures.append((failure, retry_after))
 
     def payload(self, page: list[dict], next_link: str | None) -> dict:
         if self.version == "v2":
