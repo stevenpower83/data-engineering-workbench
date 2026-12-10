@@ -1,0 +1,28 @@
+# Record-handling drill: SCD2 history with a late arrival and a tombstone, run live in the lab.
+# history_v1 has versions dated by modified_at; history_v2 brings a late version of customer 1, a
+# tombstone for customer 2 and a replayed row for customer 3. Switch with RECORDS_HISTORY_URI, then
+# `python -m deploy deploy --config-only`. See docs/operations.md.
+name: records_drill_history
+system: drill
+
+source:
+  type: http_file
+  uri: ${RECORDS_HISTORY_URI:-https://raw.githubusercontent.com/stevenpower83/data-engineering-workbench/main/tests/fixtures/records/history_v1.parquet}
+  format: parquet
+  contract:
+    sequence: [modified_at]         # each version's effective time
+    deletes: tombstone
+    flag_column: is_deleted
+
+bronze:
+  table: drill.customer_history
+  strategy: append_batch
+  key: [customer_id]
+
+match:
+  keys: [customer_id]
+
+apply:
+  mode: scd2
+  table: drill_history.customers
+  deletes: tombstone

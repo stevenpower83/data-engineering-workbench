@@ -12,6 +12,8 @@ feeds:                              # feeds/<name>.yml deployed to this environm
   - jaffle_orders_drill             # failure drill (docs/operations.md)
   - northwind_orders_watermark      # incremental extraction (docs/patterns.md), run on demand
   - northwind_orders_repair         # range repair of one month, run on demand
+  - records_drill_snapshot          # deletes drill (docs/operations.md), run on demand
+  - records_drill_history           # SCD2 drill (docs/operations.md), run on demand
 schedule:                           # optional: pl_run_feeds runs these feeds in order, daily
   enabled: true
   daily_at: ["06:00"]
