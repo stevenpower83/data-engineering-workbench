@@ -30,9 +30,10 @@ A feed without these sections behaves exactly as before: bronze keeps every deli
 | Separate stage tracking (`ctl.stage_log`), resume of a failed apply or dbt run, source-check log | ✅ Implemented; verified in the Fabric lab |
 | Watermark and bounded-range extraction (OData v4 and v2), checkpoints | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | Range replacement (`apply.mode: range_replace`) | ✅ Implemented; verified on local Delta and in the Fabric lab |
-| Snapshot missing-key deletes, explicit tombstones (`apply.deletes`), with a delete limit | ✅ Implemented; verified on local Delta |
+| Snapshot missing-key deletes, explicit tombstones (`apply.deletes`), with a delete limit | ✅ Implemented; verified on local Delta and in the Fabric lab |
 | All-keys and range-count reconciliation, with repair candidates | ✅ Implemented; verified on local Delta and in the Fabric lab |
-| SCD2 history (`apply.mode: scd2`): versions dated by the source, late arrivals, tombstones, replay | ✅ Implemented; verified on local Delta |
+| SCD2 history (`apply.mode: scd2`): versions dated by the source, late arrivals, tombstones, replay | ✅ Implemented; verified on local Delta and in the Fabric lab |
+| Quarantine of rows that break the matching contract (`match.on_reject`) | ✅ Implemented; verified on local Delta |
 | CDC / delta-token extraction (`extract.mode: cdc`) | ⏳ Extension contract only |
 
 Planned values are named in the code (`workbench.patterns.PLANNED`), so a feed that uses one fails
