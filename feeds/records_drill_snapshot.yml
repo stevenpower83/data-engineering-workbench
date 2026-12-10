@@ -1,0 +1,25 @@
+# Record-handling drill: deletes of keys missing from a complete snapshot, run live in the lab.
+# customers_v1 is the first delivery; customers_v2 drops customer 6, changes 2 and adds 7. Switch with
+# RECORDS_SNAPSHOT_URI, then `python -m deploy deploy --config-only`. See docs/operations.md.
+name: records_drill_snapshot
+system: drill
+
+source:
+  type: http_file                   # one object: a consistent snapshot
+  uri: ${RECORDS_SNAPSHOT_URI:-https://raw.githubusercontent.com/stevenpower83/data-engineering-workbench/main/tests/fixtures/records/customers_v1.parquet}
+  format: parquet
+  contract:
+    delivery: complete              # each file is the whole population: a missing key is a delete
+
+bronze:
+  table: drill.customers_snapshot
+  strategy: append_batch
+  key: [customer_id]
+
+match:
+  keys: [customer_id]
+
+apply:
+  mode: upsert
+  table: drill_current.customers
+  deletes: missing_keys             # refuses an empty file, or one deleting > 20% of the keys

@@ -200,6 +200,28 @@ uv run python -m deploy deploy --config-only
 uv run python -m deploy run --feed jaffle_orders_drill            # expect success
 ```
 
+### Record-handling drills
+
+Two on-demand lab feeds prove deletes and SCD2 history in Fabric, from small files in
+[`tests/fixtures/records/`](../tests/fixtures/records/) (the same outcomes are pinned locally by
+`tests/spark/test_record_drills.py`).
+
+| Feed | First run (`v1`) | Second run (`v2`) |
+|---|---|---|
+| `records_drill_snapshot` (complete snapshot, `deletes: missing_keys`) | 6 customers inserted | customer 7 inserted, 2 updated, 4 unchanged, **6 marked deleted** (missing from the snapshot) |
+| `records_drill_history` (`scd2`, tombstones) | 4 versions | the late version of customer 1 is **placed between** its two known versions, customer 2's **tombstone** closes its history, customer 3's replayed row writes nothing |
+
+```bash
+uv run python -m deploy run --feed records_drill_snapshot
+export RECORDS_SNAPSHOT_URI=https://raw.githubusercontent.com/<owner>/<repo>/main/tests/fixtures/records/customers_v2.parquet
+uv run python -m deploy deploy --config-only
+uv run python -m deploy verify --feed records_drill_snapshot
+```
+
+(and the same with `RECORDS_HISTORY_URI` and `history_v2.parquet`). A CI deploy puts the feeds back
+on `v1`; rerunning `v1` after `v2` is a new batch for the snapshot feed (which then deletes 7), so
+reset by dropping the drill tables if you want to repeat it from the start.
+
 ## Capacity throttling (HTTP 430)
 
 `TooManyRequestsForCapacity` means the capacity had no Spark room when a notebook asked for a
