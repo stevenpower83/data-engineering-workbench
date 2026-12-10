@@ -15,7 +15,7 @@ from workbench.config import FeedConfig
 
 TABLE_URI = "abfss://{workspace}@onelake.dfs.fabric.microsoft.com/{lakehouse}.Lakehouse/Tables/{schema}/{table}"
 STORAGE_SCOPE = "https://storage.azure.com/.default"
-CLASSIFIED = ("inserted", "updated", "unchanged", "stale", "superseded")
+CLASSIFIED = ("inserted", "updated", "unchanged", "stale", "superseded", "quarantined")
 
 
 @dataclass(frozen=True)

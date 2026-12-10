@@ -31,6 +31,7 @@ EXTRACT_MODES = ("snapshot", "watermark", "range")
 DELIVERIES = ("complete", "partial", "unknown")
 SOURCE_DELETES = ("none", "soft_flag", "tombstone")
 DUPLICATE_POLICIES = ("reject", "latest")
+REJECT_POLICIES = ("fail", "quarantine")
 COMPARE_MODES = ("row_hash", "columns", "always")
 SPEC_CHANGE_POLICIES = ("fail", "update_all")
 APPLY_MODES = ("upsert", "scd2", "range_replace")
@@ -74,6 +75,9 @@ class MatchConfig:
     keys: tuple[str, ...]
     qualify_with_system: bool = False  # add the feed's system to the key, for multi-system targets
     duplicates: str = "reject"  # reject | latest (needs source.contract.sequence)
+    # What happens to rows that break the matching contract (null keys or sequence values, ambiguous
+    # duplicates or ties): fail the whole delivery, or set them aside and apply the rest.
+    on_reject: str = "fail"
 
     def key_columns(self) -> tuple[str, ...]:
         return (("_source_system",) if self.qualify_with_system else ()) + self.keys
@@ -100,6 +104,11 @@ class ApplyConfig:
     @property
     def schema(self) -> str:
         return self.table.split(".")[0]
+
+    @property
+    def quarantine_table(self) -> str:
+        """Where match.on_reject: quarantine sets rejected rows aside, beside the target."""
+        return f"{self.table}_quarantine"
 
 
 @dataclass(frozen=True)
@@ -190,7 +199,7 @@ def parse_patterns(raw_source: Mapping, raw_feed: Mapping) -> RecordPatterns:
     match = None
     if "match" in raw_feed:
         m = _mapping(raw_feed["match"], "match")
-        _unknown_keys(m, ("keys", "qualify_with_system", "duplicates"), "match")
+        _unknown_keys(m, ("keys", "qualify_with_system", "duplicates", "on_reject"), "match")
         keys = _names(m.get("keys"), "match.keys")
         if not keys:
             raise PatternError("match.keys is required: the business key that identifies a record")
@@ -198,6 +207,7 @@ def parse_patterns(raw_source: Mapping, raw_feed: Mapping) -> RecordPatterns:
             keys=keys,
             qualify_with_system=bool(m.get("qualify_with_system", False)),
             duplicates=_option(m, "duplicates", DUPLICATE_POLICIES, "reject", "match"),
+            on_reject=_option(m, "on_reject", REJECT_POLICIES, "fail", "match"),
         )
 
     compare = None
@@ -358,6 +368,14 @@ def validate_patterns(p: RecordPatterns) -> None:
         if p_compare.mode != "always" and p_compare.reason:
             problems.append("compare.reason only applies to mode: always")
         problems += _delete_problems(p)
+        if p.match and p.match.on_reject == "quarantine":
+            if p.apply.mode != "upsert":
+                problems.append("match.on_reject: quarantine is only available with apply.mode: upsert")
+            if p.apply.deletes == "missing_keys":
+                problems.append(
+                    "match.on_reject: quarantine can't be used with deletes: missing_keys: a quarantined row's "
+                    "key would look missing from the snapshot, and be deleted"
+                )
         if p.apply.mode == "scd2":
             problems += _scd2_problems(p, p_compare)
         if p.apply.mode == "range_replace":

@@ -108,6 +108,7 @@ match:
   keys: [student_id, enrolment_id]   # single or composite business key
   qualify_with_system: false         # true adds _source_system to the key, for multi-system targets
   duplicates: reject                 # reject (default) | latest
+  on_reject: fail                    # fail (default) | quarantine
 ```
 
 | Situation | Policy |
@@ -119,7 +120,16 @@ match:
 | A null sequence value | Rejected: the order has to be complete. |
 
 Rejected deliveries stay in bronze as evidence, and `ctl.stage_log.rejected` records how many rows
-broke the contract. Mapped identifiers (a crosswalk from one system's key to another's) fit later
+broke the contract.
+
+**Quarantine.** By default a delivery with any such row fails as a whole and nothing is applied.
+With `match.on_reject: quarantine`, the offending rows are set aside in `<apply.table>_quarantine`
+(with `_reason`: `null key`, `null sequence`, `duplicate key` or `tie on the newest sequence`, plus
+`_batch_id` and `_quarantined_at`) and the rest of the delivery is applied. Every row of an affected
+key goes, never just some of them, so nothing is guessed. The run succeeds, `quarantined` appears in
+the evidence and in `ctl.stage_log.rejected`, and replaying the batch replaces its quarantined rows
+rather than adding to them. It's an `upsert` option, and refused with `deletes: missing_keys`: a
+quarantined row's key would look missing from the snapshot and be deleted. Mapped identifiers (a crosswalk from one system's key to another's) fit later
 as a match option; fuzzy matching and entity resolution are deliberately out of scope.
 
 ### Compare: which matched records changed
@@ -261,6 +271,7 @@ Checked when a feed is parsed, before anything runs (`workbench.patterns.validat
 | `apply.deletes: missing_keys` on a source that isn't a consistent snapshot (`odata`) | ❌ | records can shift between pages, so a key can look missing |
 | `apply.deletes: tombstone` without `source.contract.deletes: tombstone`, or the reverse | ❌ | tombstones would be ignored, or applied as ordinary rows |
 | `apply.max_delete_fraction` without `missing_keys`, or outside (0, 1] | ❌ | |
+| `match.on_reject: quarantine` with `deletes: missing_keys`, or with a mode other than `upsert` | ❌ | a quarantined key would look deleted; SCD2 and range replacement rebuild from complete deliveries |
 | `apply.mode: scd2` without exactly one `source.contract.sequence` column | ❌ | the sequence is each version's effective time |
 | `extract.mode: watermark` or `range` without `extract.column`, or a range without both bounds | ❌ | the window must be explicit |
 | a timestamp bound without a time zone | ❌ | a bound means one instant |

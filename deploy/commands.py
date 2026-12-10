@@ -374,6 +374,7 @@ EVIDENCE_KEYS = (
     "superseded",
     "deleted",
     "removed",
+    "quarantined",
     "window",
     "checkpoint",
     "checkpoint_advanced",

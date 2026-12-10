@@ -62,6 +62,7 @@ class ApplyOutcome:
     compare_spec: str
     added_columns: tuple[str, ...] = ()
     removed: int = 0  # scd2: versions removed because a late arrival made them redundant
+    quarantined: int = 0  # rows set aside by match.on_reject: quarantine, in apply.quarantine_table
 
 
 class Applier(ABC):

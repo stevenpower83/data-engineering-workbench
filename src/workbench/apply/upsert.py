@@ -53,6 +53,35 @@ def _sample(df, columns) -> str:
     return ", ".join(str(tuple(r)) for r in df.select(*columns).limit(_SAMPLE).collect())
 
 
+QUARANTINE_REASON = "_reason"
+
+
+def _quarantine(spark, table: str, frames: list, batch_id: str) -> int:
+    """Write this batch's rejected rows to the quarantine table (replacing any from an earlier
+    attempt at the same batch, so a replay doesn't duplicate them); return how many."""
+    from functools import reduce as _reduce
+
+    from pyspark.sql import functions as F
+
+    from workbench.apply.base import APPLIED_BATCH
+
+    if not frames:
+        if spark.catalog.tableExists(table):
+            from delta.tables import DeltaTable
+
+            DeltaTable.forName(spark, table).delete(F.col(APPLIED_BATCH) == F.lit(batch_id))
+        return 0
+    rows = _reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), frames)
+    rows = rows.drop(*[c for c in (ROW_HASH, TOMBSTONE, "__content", "__rank") if c in rows.columns])
+    rows = rows.withColumn(APPLIED_BATCH, F.lit(batch_id)).withColumn("_quarantined_at", F.current_timestamp())
+    if not spark.catalog.tableExists(table):
+        spark.sql(f"CREATE SCHEMA IF NOT EXISTS {table.split('.')[0]}")
+        rows.write.format("delta").saveAsTable(table)
+    else:
+        rows.writeTo(table).option("mergeSchema", "true").overwrite(F.col(APPLIED_BATCH) == F.lit(batch_id))
+    return spark.table(table).where(F.col(APPLIED_BATCH) == F.lit(batch_id)).count()
+
+
 def _newer(seq: tuple[str, ...], left: str, right: str):
     """left's sequence > right's, comparing the sequence columns in order."""
     from pyspark.sql import functions as F
@@ -126,20 +155,38 @@ class CurrentStateUpsert(Applier):
                     outside,
                 )
 
-        # Rejections first: nothing is written when the delivery breaks the contract.
+        # Rejections first. By default nothing is written when the delivery breaks the contract;
+        # with match.on_reject: quarantine the offending rows are set aside and the rest applied.
+        quarantine = match.on_reject == "quarantine"
+        set_aside: list = []
+
+        def reject(rows, message: str, count: int, reason: str):
+            nonlocal df
+            if not quarantine:
+                raise RejectedDelivery(message, count)
+            set_aside.append(rows.withColumn(QUARANTINE_REASON, F.lit(reason)))
+            df = df.join(rows.select(*keys).distinct(), keys, "left_anti") if reason != "null key" else df
+
         null_keys = reduce(lambda a, b: a | b, [F.col(quoted(k)).isNull() for k in keys])
         n_null = df.where(null_keys).count()
         if n_null:
-            raise RejectedDelivery(
-                f"{n_null} row(s) have a null key in {keys}; keys must identify every record", n_null
+            reject(
+                df.where(null_keys),
+                f"{n_null} row(s) have a null key in {keys}; keys must identify every record",
+                n_null,
+                "null key",
             )
+            df = df.where(~null_keys)
         if seq:
             null_seq = reduce(lambda a, b: a | b, [F.col(quoted(s)).isNull() for s in seq])
             n_null_seq = df.where(null_seq).count()
             if n_null_seq:
-                raise RejectedDelivery(
+                # the key's other rows go too: its newest version can't be known
+                reject(
+                    df.join(df.where(null_seq).select(*keys).distinct(), keys, "left_semi"),
                     f"{n_null_seq} row(s) have a null sequence value in {list(seq)}; ordering must be complete",
                     n_null_seq,
+                    "null sequence",
                 )
 
         # The comparison columns and the hash definition.
@@ -162,14 +209,16 @@ class CurrentStateUpsert(Applier):
         superseded = 0
         dup_keys = df.groupBy(*keys).count().where(F.col("count") > 1)
         n_dup = dup_keys.count()
-        if n_dup:
-            if match.duplicates == "reject":
-                rows = dup_keys.agg(F.sum("count")).collect()[0][0]
-                raise RejectedDelivery(
-                    f"{n_dup} key(s) appear more than once ({rows} rows), e.g. {_sample(dup_keys, keys)}; "
-                    "set match.duplicates: latest with a reliable source.contract.sequence to keep the newest",
-                    int(rows),
-                )
+        if n_dup and match.duplicates == "reject":
+            rows = dup_keys.agg(F.sum("count")).collect()[0][0]
+            reject(
+                df.join(dup_keys.select(*keys), keys, "left_semi"),
+                f"{n_dup} key(s) appear more than once ({rows} rows), e.g. {_sample(dup_keys, keys)}; "
+                "set match.duplicates: latest with a reliable source.contract.sequence to keep the newest",
+                int(rows),
+                "duplicate key",
+            )
+        if n_dup and match.duplicates == "latest":
             content = F.sha2(F.to_json(F.struct(*[F.col(quoted(c)) for c in business])), 256)
             ranked = df.withColumn("__content", content).withColumn(
                 "__rank", F.rank().over(Window.partitionBy(*keys).orderBy(*[F.col(quoted(s)).desc() for s in seq]))
@@ -178,14 +227,19 @@ class CurrentStateUpsert(Applier):
             ties = newest.groupBy(*keys).agg(F.countDistinct("__content").alias("versions")).where("versions > 1")
             n_ties = ties.count()
             if n_ties:
-                raise RejectedDelivery(
+                reject(
+                    df.join(ties.select(*keys), keys, "left_semi"),
                     f"{n_ties} key(s) have different rows sharing the newest sequence value, "
                     f"e.g. {_sample(ties, keys)}; the newest version can't be chosen",
                     n_ties,
+                    "tie on the newest sequence",
                 )
+                newest = newest.join(ties.select(*keys), keys, "left_anti")
             total = df.count()
             df = newest.dropDuplicates(keys).drop("__content", "__rank")
             superseded = total - df.count()
+
+        quarantined = _quarantine(spark, patterns.apply.quarantine_table, set_aside, batch_id) if quarantine else 0
 
         columns = [c for c in df.columns if c not in (ROW_HASH, TOMBSTONE)]
         stamp = {
@@ -208,7 +262,7 @@ class CurrentStateUpsert(Applier):
             out.write.format("delta").saveAsTable(target)
             inserted = spark.table(target).count()
             ignored = df.where(F.col(TOMBSTONE)).count() if deletes == "tombstone" else 0
-            return ApplyOutcome(target, inserted, 0, ignored, 0, superseded, 0, True, spec)
+            return ApplyOutcome(target, inserted, 0, ignored, 0, superseded, 0, True, spec, quarantined=quarantined)
 
         # Additive schema evolution, as in bronze: new columns are added, type changes fail. Checked
         # first, because a type change is the more fundamental problem.
@@ -356,4 +410,5 @@ class CurrentStateUpsert(Applier):
             False,
             spec,
             added_columns=diff.added,
+            quarantined=quarantined,
         )
