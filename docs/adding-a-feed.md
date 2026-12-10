@@ -4,7 +4,7 @@ A feed with an existing source type and load strategy is **configuration only**.
 it: [`jaffle_customers`](../feeds/jaffle_customers.yml) was added with one YAML file and one line in
 `environments/lab.yml`. No code, notebook or pipeline changed.
 
-![Adding a source is adding a feed file; one pipeline serves them all](images/02-one-pipeline-many-feeds.png)
+![Adding a source is adding a feed file; one pipeline serves them all](images/02-one-pipeline-many-feeds.svg)
 
 ## 1. Write the feed file
 

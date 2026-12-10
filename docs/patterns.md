@@ -3,6 +3,8 @@
 A feed makes four separate decisions about its records. They are separate settings because they
 answer different questions, and mixing them up is where ingestion designs go wrong.
 
+![Four separate decisions, extract, match, compare and apply, governed by the source contract; rows that break the key rules can be quarantined, and reconciliation checks the target against the source](images/09-record-handling.svg)
+
 | Decision | Question | Feed section | Example |
 |---|---|---|---|
 | **Extract** | What should be retrieved? | `source`, `extract` | the whole entity set; rows modified since the last run |

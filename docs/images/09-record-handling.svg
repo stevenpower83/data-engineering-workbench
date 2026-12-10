@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 40 1600 640" width="1600" height="640" role="img" aria-label="Four separate decisions: extract, match, compare and apply, governed by the source contract">
+<title>Four separate decisions: extract, match, compare and apply, governed by the source contract</title>
+<defs><marker id="head-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563C9"/></marker><marker id="head-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6B46C9"/></marker><marker id="head-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6F7C99"/></marker><marker id="head-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0E7C6B"/></marker></defs>
+<rect y="40" width="1600" height="640" fill="#F4F6FB"/>
+<rect x="560" y="70" width="480" height="100" rx="18" fill="#FFFFFF" stroke="#CDD5E5" stroke-width="2.5"/>
+<text x="800" y="105" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#13203D" text-anchor="middle" dominant-baseline="middle">Source contract</text>
+<text x="800" y="140" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">complete or partial · version order · deletes</text>
+<rect x="40" y="300" width="330" height="130" rx="18" fill="#FFFFFF" stroke="#2563C9" stroke-width="2.5"/>
+<text x="205" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Extract</text>
+<text x="205" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">snapshot · watermark · range</text>
+<rect x="430" y="300" width="330" height="130" rx="18" fill="#FFFFFF" stroke="#2563C9" stroke-width="2.5"/>
+<text x="595" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Match</text>
+<text x="595" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">business key · duplicates</text>
+<rect x="820" y="300" width="330" height="130" rx="18" fill="#FFFFFF" stroke="#2563C9" stroke-width="2.5"/>
+<text x="985" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Compare</text>
+<text x="985" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">row hash · columns</text>
+<rect x="1210" y="300" width="350" height="130" rx="18" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="1385" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">Apply</text>
+<text x="1385" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">upsert · SCD2 · range replace</text>
+<text x="205" y="470" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">What to retrieve?</text>
+<text x="595" y="470" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">Which records are the same?</text>
+<text x="985" y="470" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">Which ones changed?</text>
+<text x="1385" y="470" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">How does the target reflect them?</text>
+<path d="M370,365 L430,365" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M760,365 L820,365" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M1150,365 L1210,365" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M800,170 L800,240 L205,240 L205,300" fill="none" stroke="#6F7C99" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#head-grey)"/>
+<path d="M800,240 L1385,240 L1385,300" fill="none" stroke="#6F7C99" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#head-grey)"/>
+<text x="815" y="212" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="500" fill="#5B6785" text-anchor="start" dominant-baseline="middle">deletes and ordering rely on what the source promises</text>
+<rect x="1210" y="540" width="350" height="90" rx="18" fill="#E3F5EF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="1385" y="570" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">Reconcile</text>
+<text x="1385" y="605" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">keys and counts against the source</text>
+<path d="M1225,430 L1225,540" fill="none" stroke="#0E7C6B" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#head-teal)"/>
+<rect x="430" y="540" width="330" height="90" rx="18" fill="#FCEBEE" stroke="#C0283F" stroke-width="2.5"/>
+<text x="595" y="570" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#C0283F" text-anchor="middle" dominant-baseline="middle">Quarantine</text>
+<text x="595" y="605" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">rows that break the key rules</text>
+<path d="M445,430 L445,540" fill="none" stroke="#6F7C99" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#head-grey)"/>
+</svg>
