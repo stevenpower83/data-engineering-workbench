@@ -5,4 +5,4 @@ Layering (enforced by tests/unit/test_layering.py):
     audit, schema, control, strategies, runner -> use Spark, imported lazily
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
