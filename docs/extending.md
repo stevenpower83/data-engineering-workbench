@@ -68,6 +68,10 @@ uv run python fabric/generate.py
 uv run python -m deploy validate      # fails if the committed files are out of date
 ```
 
+The diagrams that track the pipeline and the record-handling options (`docs/images/*.svg`) are drawn
+by `docs/images/diagrams.py`: change it and rerun `uv run python docs/images/diagrams.py`. A test fails if
+the committed SVGs are stale.
+
 Notebooks stay thin: parameters plus one library call. Logic goes in the library, where it's
 tested and versioned. [standards.md](standards.md) lists the rules and the check behind each.
 

@@ -1,6 +1,6 @@
 # CI/CD
 
-![From commit to running pipeline: checks, read-only doctor and plan, deploy, smoke run](images/05-deploy-flow.png)
+![From commit to verified deployment: checks, read-only doctor and plan, deploy, then an integration test that reads the tables back](images/05-deploy-flow.svg)
 
 | Workflow | When | What |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 ## Layers
 
-![Landing and bronze owned by the ingestion library; silver and gold built and tested by dbt](images/06-medallion-layers.png)
+![Landing, bronze and the current-state or history tables come from the ingestion library; silver and gold are built and tested by dbt](images/06-medallion-layers.svg)
 
 | Layer | Where | Written by | Contract |
 |---|---|---|---|
@@ -63,7 +63,7 @@ A non-empty table proves nothing about a particular file. The control table and 
 
 ## Orchestration
 
-![One pipeline for every feed](images/02-one-pipeline-many-feeds.png)
+![One pipeline for every feed](images/02-one-pipeline-many-feeds.svg)
 
 `pl_run_feeds` is what the schedule triggers: it runs each scheduled feed through
 `pl_ingest_feed`, one at a time (a schedule can't pass parameters, so `deploy` renders the feed

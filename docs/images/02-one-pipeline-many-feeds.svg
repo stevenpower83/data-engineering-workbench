@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 80 1680 660" width="1680" height="660" role="img" aria-label="One pipeline for every feed: land, load to bronze, apply records, run dbt; reconcile when configured">
+<title>One pipeline for every feed: land, load to bronze, apply records, run dbt; reconcile when configured</title>
+<defs><marker id="head-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563C9"/></marker><marker id="head-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6B46C9"/></marker><marker id="head-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6F7C99"/></marker><marker id="head-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0E7C6B"/></marker></defs>
+<rect y="80" width="1680" height="660" fill="#F4F6FB"/>
+<rect x="510" y="130" width="1130" height="470" rx="24" fill="#E9F0FD" stroke="#CDD5E5" stroke-width="2"/>
+<text x="1075" y="172" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">pl_ingest_feed</text>
+<rect x="40" y="110" width="230" height="90" rx="18" fill="#FFFFFF" stroke="#CDD5E5" stroke-width="2.5"/>
+<text x="155" y="155" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#13203D" text-anchor="middle" dominant-baseline="middle">orders.yml</text>
+<rect x="40" y="260" width="230" height="90" rx="18" fill="#FFFFFF" stroke="#CDD5E5" stroke-width="2.5"/>
+<text x="155" y="305" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#13203D" text-anchor="middle" dominant-baseline="middle">sap.yml</text>
+<rect x="40" y="410" width="230" height="90" rx="18" fill="#FFFFFF" stroke="#CDD5E5" stroke-width="2.5"/>
+<text x="155" y="455" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#13203D" text-anchor="middle" dominant-baseline="middle">postgres.yml</text>
+<rect x="330" y="275" width="120" height="70" rx="18" fill="#E9F0FD" stroke="#2563C9" stroke-width="2.5"/>
+<text x="390" y="310" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">feed</text>
+<rect x="560" y="260" width="200" height="100" rx="18" fill="#FFFFFF" stroke="#2563C9" stroke-width="2.5"/>
+<text x="660" y="310" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Land batch</text>
+<rect x="840" y="260" width="200" height="100" rx="18" fill="#FFFFFF" stroke="#2563C9" stroke-width="2.5"/>
+<text x="940" y="310" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Load bronze</text>
+<rect x="1120" y="260" width="200" height="100" rx="18" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="1220" y="310" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">Apply records</text>
+<rect x="1400" y="260" width="200" height="100" rx="18" fill="#6B46C9" stroke="#6B46C9" stroke-width="2.5"/>
+<text x="1500" y="310" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="middle">Transform dbt</text>
+<rect x="1120" y="470" width="200" height="90" rx="18" fill="#E3F5EF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="1220" y="515" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">Reconcile</text>
+<path d="M270,155 L300,155 L300,310 L330,310" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M270,305 L300,305 L300,310 L330,310" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M270,455 L300,455 L300,310 L330,310" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M450,310 L560,310" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M760,310 L840,310" fill="none" stroke="#6F7C99" stroke-width="2.5" marker-end="url(#head-grey)"/>
+<text x="800" y="296" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="500" fill="#6F7C99" text-anchor="middle" dominant-baseline="middle">new batch?</text>
+<path d="M1040,310 L1120,310" fill="none" stroke="#6F7C99" stroke-width="2.5" marker-end="url(#head-grey)"/>
+<path d="M1320,310 L1400,310" fill="none" stroke="#6B46C9" stroke-width="2.5" marker-end="url(#head-purple)"/>
+<path d="M660,360 L660,515 L1120,515" fill="none" stroke="#0E7C6B" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#head-teal)"/>
+<text x="890" y="540" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="500" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">every run, if the feed reconciles</text>
+<text x="1220" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">feeds with an apply section</text>
+<text x="840" y="680" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="700" fill="#13203D" text-anchor="middle" dominant-baseline="middle">Add a source = add a file</text>
+</svg>

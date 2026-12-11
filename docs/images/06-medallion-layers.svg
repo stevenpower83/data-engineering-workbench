@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 110 1600 580" width="1600" height="580" role="img" aria-label="Landing, bronze and the current-state or history tables come from the ingestion library; dbt builds tested silver and gold">
+<title>Landing, bronze and the current-state or history tables come from the ingestion library; dbt builds tested silver and gold</title>
+<defs><marker id="head-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563C9"/></marker><marker id="head-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6B46C9"/></marker><marker id="head-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6F7C99"/></marker><marker id="head-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0E7C6B"/></marker></defs>
+<rect y="110" width="1600" height="580" fill="#F4F6FB"/>
+<rect x="40" y="150" width="810" height="420" rx="24" fill="#E9F0FD" stroke="#CDD5E5" stroke-width="2"/>
+<text x="445" y="192" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Ingestion library</text>
+<rect x="880" y="150" width="690" height="420" rx="24" fill="#EFEAFB" stroke="#6B46C9" stroke-width="2"/>
+<text x="1225" y="192" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="700" fill="#6B46C9" text-anchor="middle" dominant-baseline="middle">dbt</text>
+<rect x="70" y="300" width="200" height="130" rx="18" fill="#FFFFFF" stroke="#2563C9" stroke-width="2.5"/>
+<text x="170" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#2563C9" text-anchor="middle" dominant-baseline="middle">Landing</text>
+<text x="170" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">raw files</text>
+<rect x="320" y="300" width="210" height="130" rx="18" fill="#FDEEE4" stroke="#A0583A" stroke-width="2.5"/>
+<text x="425" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#A0583A" text-anchor="middle" dominant-baseline="middle">Bronze</text>
+<text x="425" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">every delivery</text>
+<rect x="580" y="230" width="230" height="120" rx="18" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="695" y="275" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">Current state</text>
+<text x="695" y="310" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">one row per key</text>
+<rect x="580" y="380" width="230" height="120" rx="18" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="695" y="425" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">History</text>
+<text x="695" y="460" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">SCD2 versions</text>
+<rect x="915" y="325" width="120" height="80" rx="18" fill="#E3F5EF" stroke="#0E7C6B" stroke-width="2.5"/>
+<text x="975" y="365" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">Tests</text>
+<rect x="1090" y="300" width="200" height="130" rx="18" fill="#FFFFFF" stroke="#6B46C9" stroke-width="2.5"/>
+<text x="1190" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#6B46C9" text-anchor="middle" dominant-baseline="middle">Silver</text>
+<text x="1190" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">staged, typed</text>
+<rect x="1340" y="300" width="200" height="130" rx="18" fill="#FFF3DC" stroke="#A0700F" stroke-width="2.5"/>
+<text x="1440" y="350" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" fill="#A0700F" text-anchor="middle" dominant-baseline="middle">Gold</text>
+<text x="1440" y="385" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">business ready</text>
+<path d="M270,365 L320,365" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M530,365 L555,365 L555,290 L580,290" fill="none" stroke="#0E7C6B" stroke-width="2.5" marker-end="url(#head-teal)"/>
+<text x="695" y="530" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="600" fill="#0E7C6B" text-anchor="middle" dominant-baseline="middle">match · compare · apply</text>
+<path d="M530,365 L555,365 L555,440 L580,440" fill="none" stroke="#0E7C6B" stroke-width="2.5" marker-end="url(#head-teal)"/>
+<path d="M810,290 L870,290 L870,365 L915,365" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M810,440 L870,440 L870,365 L915,365" fill="none" stroke="#2563C9" stroke-width="2.5" marker-end="url(#head-blue)"/>
+<path d="M1035,365 L1090,365" fill="none" stroke="#6B46C9" stroke-width="2.5" marker-end="url(#head-purple)"/>
+<path d="M1290,365 L1340,365" fill="none" stroke="#6B46C9" stroke-width="2.5" marker-end="url(#head-purple)"/>
+<text x="805" y="640" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="400" fill="#5B6785" text-anchor="middle" dominant-baseline="middle">Bronze never changes; append-only feeds go straight from bronze to dbt</text>
+</svg>
