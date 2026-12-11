@@ -249,3 +249,33 @@ def test_the_documented_example_feed_is_valid():
     example = load_feed(Path(__file__).resolve().parents[2] / "examples" / "patterns" / "enrolments.yml", env={})
     assert example.patterns.match.key_columns() == ("student_id", "enrolment_id")
     assert example.patterns.contract.sequence == ("modified_at",)
+
+
+def test_quarantine_is_an_upsert_option():
+    f = feed(UPSERT.replace("[customer_id]}", "[customer_id], on_reject: quarantine}"))
+    assert f.patterns.match.on_reject == "quarantine"
+    assert f.apply.quarantine_table == "crm_current.customers_quarantine"
+    assert feed(UPSERT).patterns.match.on_reject == "fail"
+
+
+@pytest.mark.parametrize(
+    "sections, contract, message",
+    [
+        (
+            UPSERT.replace("[customer_id]}", "[customer_id], on_reject: quarantine}").replace(
+                "upsert,", "upsert, deletes: missing_keys,"
+            ),
+            "  contract: {delivery: complete}",
+            "would look missing",
+        ),
+        (
+            UPSERT.replace("[customer_id]}", "[customer_id], on_reject: quarantine}").replace("upsert,", "scd2,"),
+            "  contract: {sequence: [modified_at]}",
+            "only available with apply.mode: upsert",
+        ),
+        (UPSERT.replace("[customer_id]}", "[customer_id], on_reject: skip}"), "", "match.on_reject must be one of"),
+    ],
+)
+def test_quarantine_is_refused_where_it_would_be_unsafe(sections, contract, message):
+    with pytest.raises(ConfigError, match=message):
+        feed(sections, contract)

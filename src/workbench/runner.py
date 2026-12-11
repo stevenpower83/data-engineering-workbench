@@ -338,7 +338,7 @@ def apply_batch(spark, feed: FeedConfig, zone: LandingZone, batch_id: str, pipel
         batch_id,
         control.APPLY,
         control.SUCCEEDED,
-        counts=evidence,
+        counts={**evidence, "rejected": outcome.quarantined},
         detail=json.dumps(
             {"compare_spec": outcome.compare_spec, "superseded": outcome.superseded, "removed": outcome.removed}
         ),

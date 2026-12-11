@@ -165,8 +165,9 @@ record-handling example also need `uv sync --extra spark` and Java 17 (see
 | Customers, gold marts (`fct_orders`, `dim_customers`) and reconciliation tests | ✅ Verified |
 | Record handling: match, compare and current-state upsert, replay-safe, with stage tracking | ✅ Verified on local Delta and in Fabric |
 | Resume a failed apply or dbt run without extracting again | ✅ Verified |
-| Deletes: tombstones and missing keys from complete snapshots, with a delete limit | ✅ Verified on local Delta |
-| SCD2 history dated by the source, with late arrivals, tombstones and replay | ✅ Verified on local Delta |
+| Deletes: tombstones and missing keys from complete snapshots, with a delete limit | ✅ Verified on local Delta and in Fabric |
+| SCD2 history dated by the source, with late arrivals, tombstones and replay | ✅ Verified on local Delta and in Fabric |
+| Quarantine: rows breaking the matching contract set aside, the rest applied | ✅ Verified on local Delta |
 | Watermark and range extraction with checkpoints after commit; range repair (`range_replace`) | ✅ Verified on local Delta and in Fabric |
 | Reconciliation: all keys and per-period counts against the source, recorded as repair candidates | ✅ Verified on local Delta and in Fabric |
 | PostgreSQL source | ⏳ Planned |
