@@ -1,6 +1,8 @@
 """ODataExtractor against a real local OData service (tests/mocks/odata_server.py), no urllib mocks."""
 
+import hashlib
 import json
+import random
 import urllib.error
 
 import pytest
@@ -51,6 +53,134 @@ def test_fingerprint_is_stable_for_the_same_data_and_changes_with_it(service):
     assert ODataExtractor(service.url).fingerprint() == first
     service.rows[10]["Country"] = "France"
     assert ODataExtractor(service.url).fingerprint() != first
+
+
+# --- fingerprint properties, over seeded random records -------------------------------------
+TEXTS = ["", "plain", "Zürich", "東京", "naïve", "é", "é", "rocket 🚀", 'quote " and \\', "line\nbreak", " "]
+NAMES = ["Name", "Straße", "名前", "Città", "Notes", "Amount", "Flag", "Tags", "Address"]
+
+
+def _random_value(rng: random.Random, depth: int = 0):
+    kinds = ["str", "int", "float", "bool", "null"] + (["list", "dict"] if depth < 2 else [])
+    kind = rng.choice(kinds)
+    if kind == "str":
+        return rng.choice(TEXTS) + rng.choice(["", str(rng.randint(0, 99))])
+    if kind == "int":
+        return rng.randint(-(10**12), 10**12)
+    if kind == "float":
+        return round(rng.uniform(-1e6, 1e6), rng.randint(0, 6))
+    if kind == "bool":
+        return rng.random() < 0.5
+    if kind == "null":
+        return None
+    if kind == "list":
+        return [_random_value(rng, depth + 1) for _ in range(rng.randint(0, 3))]
+    return {rng.choice(NAMES): _random_value(rng, depth + 1) for _ in range(rng.randint(0, 3))}
+
+
+def _random_records(seed: int) -> list[dict]:
+    rng = random.Random(seed)
+    return [
+        {"ID": i, **{name: _random_value(rng) for name in rng.sample(NAMES, rng.randint(1, len(NAMES)))}}
+        for i in range(rng.randint(1, 8))
+    ]
+
+
+def _changed(value, rng: random.Random):
+    """`value` with one leaf changed, so it serialises differently (nested values change deep down)."""
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value + 1
+    if isinstance(value, str):
+        return value + "·"
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        if not value:
+            return [None]
+        i = rng.randrange(len(value))
+        return [*value[:i], _changed(value[i], rng), *value[i + 1 :]]
+    if not value:
+        return {"Name": None}
+    key = rng.choice(list(value))
+    return {**value, key: _changed(value[key], rng)}
+
+
+def _fingerprint(rows: list[dict], version: str = "v4") -> str:
+    mock = ODataMock(rows, page_size=3, version=version).start()
+    try:
+        return ODataExtractor(mock.url).fingerprint()
+    finally:
+        mock.stop()
+
+
+SEEDS = range(5)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_fingerprint_ignores_key_order(seed):
+    rows = _random_records(seed)
+    rng = random.Random(seed)
+
+    def shuffled(value):
+        if isinstance(value, dict):
+            items = list(value.items())
+            rng.shuffle(items)
+            return {k: shuffled(v) for k, v in items}
+        if isinstance(value, list):
+            return [shuffled(v) for v in value]  # list order is data, so it stays
+        return value
+
+    assert _fingerprint([shuffled(r) for r in rows]) == _fingerprint(rows)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_fingerprint_ignores_service_annotations(seed):
+    rows = _random_records(seed)
+    annotated = [
+        {
+            "@odata.id": f"Customers({r['ID']})",
+            **r,
+            "@odata.editLink": f"Customers({r['ID']})",
+            "__metadata": {"uri": "x", "etag": str(seed)},
+            "Orders": {"__deferred": {"uri": f"Customers({r['ID']})/Orders"}},
+        }
+        for r in rows
+    ]
+    plain = _fingerprint(rows)
+    assert _fingerprint(annotated) == plain
+    assert _fingerprint(rows, version="v2") == plain  # v2 adds __metadata and deferred links of its own
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_fingerprint_changes_when_any_value_changes(seed):
+    rows = _random_records(seed)
+    rng = random.Random(seed)
+    original = _fingerprint(rows)
+    seen = {original}
+    for i, row in enumerate(rows):
+        for key in row:
+            changed = [dict(r) for r in rows]
+            changed[i][key] = _changed(row[key], rng)
+            seen.add(_fingerprint(changed))
+    assert len(seen) == 1 + sum(len(r) for r in rows)  # every change gives its own fingerprint
+
+
+def test_fingerprint_keeps_unicode_as_is_and_matches_the_landed_bytes(tmp_path):
+    rows = [{"ID": 1, "Name": "é"}, {"ID": 2, "名前": {"Città": ["Zürich", "東京", "🚀"]}}]
+    mock = ODataMock(rows, page_size=1).start()
+    try:
+        extractor = ODataExtractor(mock.url)
+        fingerprint = extractor.fingerprint()
+        landed = extractor.land(tmp_path / "batch")
+    finally:
+        mock.stop()
+    body = landed.path.read_bytes()
+    assert fingerprint == "sha256:" + hashlib.sha256(body).hexdigest()
+    assert "東京" in body.decode("utf-8")  # written as UTF-8, not \u escapes
+    composed = [{"ID": 1, "Name": "é"}, rows[1]]  # looks the same, but isn't normalised away
+    assert _fingerprint(composed) != fingerprint
 
 
 def test_one_extractor_reads_the_source_once(service, tmp_path):
