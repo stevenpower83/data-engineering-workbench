@@ -5,12 +5,14 @@
 **Metadata-driven ingestion on Microsoft Fabric, transformed and tested with dbt, deployed as code.**
 
 [![CI](https://github.com/stevenpower83/data-engineering-workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stevenpower83/data-engineering-workbench/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/stevenpower83/data-engineering-workbench)](https://github.com/stevenpower83/data-engineering-workbench/releases/latest)
+[![Last commit](https://img.shields.io/github/last-commit/stevenpower83/data-engineering-workbench/main)](https://github.com/stevenpower83/data-engineering-workbench/commits/main)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](docs/getting-started.md)
 [![Microsoft Fabric](https://img.shields.io/badge/Microsoft%20Fabric-lakehouse%20%2B%20warehouse-117865)](docs/architecture.md)
 [![dbt](https://img.shields.io/badge/dbt%20Cloud-staging%20%2B%20tests-FF694B?logo=dbt&logoColor=white)](docs/dbt.md)
 [![fabric-cicd](https://img.shields.io/badge/deploy-fabric--cicd-5C2D91)](docs/ci-cd.md)
 
-[How it works](#how-it-works) · [What it shows](#what-it-shows) · [Documentation](#documentation) · [Quick start](#quick-start) · [Status](#status)
+[How it works](#how-it-works) · [What it shows](#what-it-shows) · [Documentation](#documentation) · [Quick start](#quick-start) · [Status](#status) · [Roadmap](#roadmap)
 
 </div>
 
@@ -172,3 +174,10 @@ record-handling example also need `uv sync --extra spark` and Java 17 (see
 | Reconciliation: all keys and per-period counts against the source, recorded as repair candidates | ✅ Verified on local Delta and in Fabric |
 | PostgreSQL source | ⏳ Planned |
 | CD from GitHub Actions with OIDC, then an integration test that reads the tables back | ✅ Verified |
+
+## Roadmap
+
+Planned work is tracked as [open `roadmap` issues](https://github.com/stevenpower83/data-engineering-workbench/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap):
+
+- [PostgreSQL source with incremental loads](https://github.com/stevenpower83/data-engineering-workbench/issues/38)
+- [Real SAP source (SAP Gateway demo system)](https://github.com/stevenpower83/data-engineering-workbench/issues/39)
