@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
                 action="store_true",
                 help="show pl_run_feeds runs (all feeds) instead of single-feed runs",
             )
+            p.add_argument("--json", action="store_true", help="print the runs, activities and evidence as JSON")
         if name == "verify":
             p.add_argument("--feed", required=True, help="feed name (a file in feeds/)")
         if name == "run":
