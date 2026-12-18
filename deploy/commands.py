@@ -425,6 +425,48 @@ def _print_activities(
     return next((outcomes[name] for name in OUTCOME_ACTIVITIES if name in outcomes), None)
 
 
+def run_record(client: FabricClient, workspace_id: str, job: dict) -> dict:
+    """A pipeline run, its activities and their evidence as plain data: what `status --json` prints."""
+    activities = _activity_records(client, workspace_id, job["id"])
+    outcomes = {a["name"]: a["evidence"]["outcome"] for a in activities if "outcome" in (a.get("evidence") or {})}
+    return {
+        "id": job["id"],
+        "status": job["status"],
+        "start": job.get("startTimeUtc"),
+        "end": job.get("endTimeUtc"),
+        "outcome": next((outcomes[name] for name in OUTCOME_ACTIVITIES if name in outcomes), None),
+        "failure": (job.get("failureReason") or {}).get("message"),
+        "activities": activities,
+    }
+
+
+def _activity_records(client: FabricClient, workspace_id: str, run_id: str) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    window = ((now - timedelta(days=7)).isoformat(), (now + timedelta(hours=1)).isoformat())
+    records = []
+    for activity in client.activity_runs(workspace_id, run_id, *window):
+        output = activity.get("output") or {}
+        record: dict = {
+            "name": activity["activityName"],
+            "status": activity["status"],
+            "seconds": (activity.get("durationInMs") or 0) / 1000,
+        }
+        child_run = output.get("pipelineRunId")
+        if child_run:  # a pl_ingest_feed run started by pl_run_feeds: nest that feed's steps
+            record["feed"] = ((activity.get("input") or {}).get("parameters") or {}).get("feed")
+            record["run_id"] = child_run
+            record["activities"] = _activity_records(client, workspace_id, child_run)
+        elif activity["activityName"] == "Each feed":
+            continue
+        else:
+            exit_value = (output.get("result") or {}).get("exitValue")
+            succeeded = activity["status"] == "Succeeded"
+            record["evidence"] = json.loads(exit_value) if exit_value and succeeded else None
+            record["error"] = (activity.get("error") or {}).get("message") if activity["status"] == "Failed" else None
+        records.append(record)
+    return records
+
+
 # --- verify ----------------------------------------------------------------------------------
 def cmd_verify(args: argparse.Namespace) -> int:
     """Run one feed end to end, then check the control tables and bronze agree with the run."""
@@ -480,6 +522,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"{pipeline} not found in '{env.workspace}'; deploy first")
         return 1
     runs = client.job_runs(workspace_id, pipeline_id)[: args.last]
+    if getattr(args, "json", False):
+        report = {
+            "environment": env.name,
+            "workspace": env.workspace,
+            "pipeline": pipeline,
+            "runs": [run_record(client, workspace_id, job) for job in runs],
+        }
+        print(json.dumps(report, indent=2))
+        return 0
     started_by = "scheduled or on-demand runs of all feeds" if args.scheduled else "single-feed runs"
     print(f"Last {len(runs)} run(s) of {pipeline} in '{env.workspace}' ({started_by})")
     for job in runs:

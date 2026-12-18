@@ -20,6 +20,7 @@ How to monitor runs, rerun safely, diagnose failures, and what the failure drill
 ```bash
 uv run python -m deploy status --last 5         # single-feed runs: each activity and its evidence
 uv run python -m deploy status --scheduled      # scheduled runs: each feed, then its activities
+uv run python -m deploy status --json           # the same runs, activities and evidence as JSON
 ```
 
 ### Schedule
