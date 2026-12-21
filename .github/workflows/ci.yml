@@ -32,7 +32,8 @@ jobs:
       - name: Repository rules
         run: uv run python -m deploy validate
       - name: Unit tests
-        run: uv run pytest
+        # Coverage goes to the job summary; the floor is fail_under in pyproject.toml.
+        run: uv run pytest --cov --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
 
   spark:
     # Record application (MERGE, replay, recovery) and the Spark row hash, on real Delta tables.

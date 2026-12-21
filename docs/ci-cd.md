@@ -4,7 +4,7 @@
 
 | Workflow | When | What |
 |---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | Every pull request and push to `main` | ruff, mypy, repository rules, unit tests, wheel build, and a smoke test of the wheel in a clean environment |
+| [`ci.yml`](../.github/workflows/ci.yml) | Every pull request and push to `main` | ruff, mypy, repository rules, unit tests with a coverage floor (report in the job summary), wheel build, and a smoke test of the wheel in a clean environment |
 | [`deploy.yml`](../.github/workflows/deploy.yml) | Push to `main` (when deployable files change), or run manually for `lab` / `test` | `doctor` → `plan` → `deploy` → `verify` integration test |
 | dbt Cloud CI job | Every pull request | Builds and tests the changed dbt models in a temporary schema, then reports a `dbt Cloud` check (see [dbt.md](dbt.md)) |
 
