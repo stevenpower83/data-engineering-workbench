@@ -12,7 +12,7 @@ dependencies = ["pyyaml>=6"]
 spark = ["pyspark>=3.5,<3.6", "delta-spark>=3.2,<3.3"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "types-PyYAML", "pre-commit>=4", "pyarrow>=15"]
+dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.8", "mypy>=1.13", "types-PyYAML", "pre-commit>=4", "pyarrow>=15"]
 deploy = [
     "fabric-cicd>=1.4",
     "azure-identity>=1.17",
@@ -36,6 +36,14 @@ testpaths = ["tests"]
 addopts = "-q"
 markers = ["spark: needs pyspark, delta-spark and Java (tests/spark; skipped when missing)"]
 pythonpath = ["."]
+
+# Coverage of the unit tests (no Spark), measured in CI with `pytest --cov`. The floor is the level
+# when it was introduced, rounded down: raise it as coverage grows, never lower it.
+[tool.coverage.run]
+source = ["workbench", "deploy"]
+
+[tool.coverage.report]
+fail_under = 57
 
 [tool.ruff]
 line-length = 120

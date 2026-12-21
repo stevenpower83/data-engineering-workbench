@@ -21,6 +21,7 @@ run in CI and in `pre-commit` (`uv run pre-commit install`).
 | Pipelines | Committed definitions match `fabric/generate.py` | `deploy validate` → `check_generated` |
 | Code | Lint and format | `ruff check`, `ruff format --check` |
 | Code | Types | `mypy` |
+| Tests | Unit test coverage of `workbench` and `deploy` stays at or above the floor (`fail_under` in `pyproject.toml`) | `ci.yml` → `checks` job, `pytest --cov` |
 | Packaging | The built wheel installs and imports in a clean environment without Spark | `ci.yml` → `wheel` job |
 | Fixtures | Drill fixtures match the source's physical column types | `tests/unit/test_deploy_settings.py` |
 | dbt | Every pull request builds and tests the changed dbt models | dbt Cloud CI job (`dbt Cloud` check) |
