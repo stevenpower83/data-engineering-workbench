@@ -8,9 +8,12 @@ it: [`jaffle_customers`](../feeds/jaffle_customers.yml) was added with one YAML 
 
 ## 1. Write the feed file
 
-Create `feeds/<name>.yml`. The file name must match `name`.
+Create `feeds/<name>.yml`. The file name must match `name`. The first line points editors at
+[`feeds/feed.schema.json`](../feeds/feed.schema.json), so VS Code (with the YAML extension) completes
+and checks fields as you type; `deploy validate` checks every feed against the same schema.
 
 ```yaml
+# yaml-language-server: $schema=./feed.schema.json
 name: shop_products
 system: shop                      # groups landing folders and the bronze schema
 

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Jaffle Shop customers: the second file feed. Same source type and strategy as jaffle_orders,
 # so onboarding it is configuration only: no code, notebook or pipeline changes.
 name: jaffle_customers

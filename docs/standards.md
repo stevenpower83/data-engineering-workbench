@@ -12,6 +12,7 @@ run in CI and in `pre-commit` (`uv run pre-commit install`).
 | Safety | Batch ids are validated before they're used in a Delta predicate | `tests/unit/test_contracts.py` |
 | Safety | Control-table writes use the Delta API, never SQL strings with values | code review; `control.py` |
 | Config | Feed files parse, use known types and strategies, and are named after the feed | `deploy validate` → `check_feeds` |
+| Config | Feed files reference `feeds/feed.schema.json` (editor validation) and validate against it; its values match the code | `deploy validate` → `check_feed_schema`; `tests/unit/test_contracts.py` |
 | Config | Environment files parse, list existing feeds and use a known Spark size | `deploy validate` → `check_environments` |
 | Fabric items | Each item folder has a `.platform` matching its name and type; logical ids are unique | `deploy validate` → `check_items` |
 | Fabric items | No GUIDs (other than logical ids) and no email addresses are committed | `deploy validate` → `check_items` |

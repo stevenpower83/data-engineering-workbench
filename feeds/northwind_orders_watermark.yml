@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Northwind Orders read incrementally: each run asks only for orders after the last checkpoint.
 # OrderID is the service's ascending key, so it serves as an integer watermark; a modified-at
 # timestamp works the same way (type: timestamp, plus an overlap for late commits).

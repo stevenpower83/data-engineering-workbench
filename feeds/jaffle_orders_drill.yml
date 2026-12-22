@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Failure drill: a re-delivery of the orders file into the same bronze table as jaffle_orders.
 # v1 contains one duplicated order (ID 42), so dbt's unique test on stg_jaffle__orders fails;
 # v2 is the source's corrected re-delivery. v3 (order 17 twice) and v4 (corrected, order 17
