@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Northwind Customers over OData: a public OData v4 service standing in for an SAP Gateway or Dynamics
 # entity set. The extractor follows the service's paging; tests use tests/mocks/odata_server.py.
 # Bronze keeps every delivery; the apply section keeps a current-state table with one row per

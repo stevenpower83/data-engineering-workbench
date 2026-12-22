@@ -4,11 +4,14 @@ Adding an extractor or strategy without meeting these fails CI (see docs/extendi
 """
 
 import inspect
+import json
 
 import pytest
 
-from workbench import config
+from deploy.validate import FEED_SCHEMA
+from workbench import config, patterns
 from workbench.extract import EXTRACTORS
+from workbench.extract.window import KINDS, PERIODS
 from workbench.strategies import STRATEGIES, BronzeStrategy
 
 
@@ -42,3 +45,29 @@ def test_extractor_contract(name, cls):
 def test_strategies_reject_unexpected_batch_ids():
     with pytest.raises(ValueError):
         BronzeStrategy._check_batch_id("x'; DROP TABLE t; --")
+
+
+def test_feed_schema_allows_exactly_the_implemented_values():
+    props = json.loads(FEED_SCHEMA.read_text(encoding="utf-8"))["properties"]
+    source, contract = props["source"]["properties"], props["source"]["properties"]["contract"]["properties"]
+    extract, ranges = props["extract"]["properties"], props["reconcile"]["properties"]["ranges"]["properties"]
+    match, compare, apply = (props[s]["properties"] for s in ("match", "compare", "apply"))
+    pairs = {
+        "source.type": (source["type"]["enum"], config.SOURCE_TYPES),
+        "source.format": (source["format"]["enum"], config.FILE_FORMATS),
+        "source.contract.delivery": (contract["delivery"]["enum"], patterns.DELIVERIES),
+        "source.contract.deletes": (contract["deletes"]["enum"], patterns.SOURCE_DELETES),
+        "bronze.strategy": (props["bronze"]["properties"]["strategy"]["enum"], config.STRATEGIES),
+        "extract.mode": (extract["mode"]["enum"], patterns.EXTRACT_MODES),
+        "extract.type": (extract["type"]["enum"], KINDS),
+        "match.duplicates": (match["duplicates"]["enum"], patterns.DUPLICATE_POLICIES),
+        "match.on_reject": (match["on_reject"]["enum"], patterns.REJECT_POLICIES),
+        "compare.mode": (compare["mode"]["enum"], patterns.COMPARE_MODES),
+        "compare.on_spec_change": (compare["on_spec_change"]["enum"], patterns.SPEC_CHANGE_POLICIES),
+        "apply.mode": (apply["mode"]["enum"], patterns.APPLY_MODES),
+        "apply.deletes": (apply["deletes"]["enum"], patterns.APPLY_DELETES),
+        "reconcile.ranges.type": (ranges["type"]["enum"], KINDS),
+        "reconcile.ranges.every": (ranges["every"]["oneOf"][0]["enum"], PERIODS),
+    }
+    for where, (schema, code) in pairs.items():
+        assert set(schema) == set(code), f"feeds/feed.schema.json {where} differs from the code"

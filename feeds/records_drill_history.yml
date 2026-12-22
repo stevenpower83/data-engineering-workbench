@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Record-handling drill: SCD2 history with a late arrival and a tombstone, run live in the lab.
 # history_v1 has versions dated by modified_at; history_v2 brings a late version of customer 1, a
 # tombstone for customer 2 and a replayed row for customer 3. Switch with RECORDS_HISTORY_URI, then

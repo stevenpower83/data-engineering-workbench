@@ -19,6 +19,7 @@ deploy = [
     "azure-storage-file-datalake>=12.16",
     "deltalake>=0.25",
     "pyarrow>=15",
+    "jsonschema>=4",
 ]
 
 [tool.uv]

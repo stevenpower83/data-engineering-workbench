@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Record-handling drill: deletes of keys missing from a complete snapshot, run live in the lab.
 # customers_v1 is the first delivery; customers_v2 drops customer 6, changes 2 and adds 7. Switch with
 # RECORDS_SNAPSHOT_URI, then `python -m deploy deploy --config-only`. See docs/operations.md.

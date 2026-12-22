@@ -6,6 +6,7 @@ Each check returns a list of problems; an empty list means the rule holds.
 | Rule | Check |
 |---|---|
 | Feed files parse, and their names match the file | check_feeds |
+| Feed files reference feeds/feed.schema.json and validate against it | check_feed_schema |
 | Environment files parse, list existing feeds, use a known Spark size | check_environments |
 | Every Fabric item folder has a .platform matching its folder name and type | check_items |
 | Logical IDs are unique; no other GUIDs or emails are committed in item files | check_items |
@@ -21,6 +22,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+
+import jsonschema
+import yaml
 
 from deploy.settings import ENVIRONMENTS, FABRIC, FEEDS, environment_names, parse_environment
 from workbench.config import ConfigError, load_feed, placeholder_names
@@ -51,6 +55,23 @@ def check_feeds() -> list[str]:
             continue
         if feed.name != path.stem:
             problems.append(f"feeds/{path.name}: name {feed.name!r} must match the file name")
+    return problems
+
+
+FEED_SCHEMA = FEEDS / "feed.schema.json"
+SCHEMA_COMMENT = f"# yaml-language-server: $schema=./{FEED_SCHEMA.name}"
+
+
+def check_feed_schema(feeds: Path = FEEDS) -> list[str]:
+    validator = jsonschema.Draft7Validator(json.loads(FEED_SCHEMA.read_text(encoding="utf-8")))
+    problems = []
+    for path in sorted(feeds.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        if text.splitlines()[:1] != [SCHEMA_COMMENT]:
+            problems.append(f"feeds/{path.name}: first line must be `{SCHEMA_COMMENT}` (editor validation)")
+        for error in sorted(validator.iter_errors(yaml.safe_load(text)), key=lambda e: list(e.absolute_path)):
+            where = ".".join(str(p) for p in error.absolute_path) or "feed"
+            problems.append(f"feeds/{path.name}: {where}: {error.message} ({FEED_SCHEMA.name})")
     return problems
 
 
@@ -190,6 +211,7 @@ def check_generated(root: Path = FABRIC) -> list[str]:
 
 CHECKS = (
     check_feeds,
+    check_feed_schema,
     check_environments,
     check_items,
     check_placeholders,

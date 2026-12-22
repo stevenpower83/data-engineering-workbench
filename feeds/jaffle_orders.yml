@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./feed.schema.json
 # Jaffle Shop orders: a single Parquet file published over HTTPS (dbt Labs' public sample),
 # standing in for a file dropped by an upstream system. Every field is read by code.
 name: jaffle_orders

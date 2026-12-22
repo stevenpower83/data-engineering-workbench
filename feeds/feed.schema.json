@@ -1,0 +1,192 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/stevenpower83/data-engineering-workbench/feeds/feed.schema.json",
+  "title": "Feed",
+  "description": "One feed file in feeds/ (docs/adding-a-feed.md). Editors use this for completion and checks; `deploy validate` checks every feed against it, then workbench.config.parse_feed checks the combinations.",
+  "type": "object",
+  "required": ["name", "system", "source", "bronze"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "Feed name: batch identity, landing path, control table. Must match the file name.",
+      "$ref": "#/definitions/identifier"
+    },
+    "system": {
+      "description": "Source system: groups landing folders and bronze schemas.",
+      "$ref": "#/definitions/identifier"
+    },
+    "source": {
+      "type": "object",
+      "required": ["type", "uri", "format"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "A registered source type (workbench.extract.EXTRACTORS).",
+          "enum": ["http_file", "odata"]
+        },
+        "uri": {
+          "description": "What the extractor reads. ${NAME} and ${NAME:-default} are resolved at deploy time.",
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "description": "Spark reader for the landed file.",
+          "enum": ["parquet", "csv", "json"]
+        },
+        "contract": {
+          "description": "What the source promises about each delivery (docs/patterns.md).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "delivery": {"enum": ["complete", "partial", "unknown"], "default": "unknown"},
+            "sequence": {
+              "description": "Columns that order versions of one key (newest = greatest).",
+              "$ref": "#/definitions/columns"
+            },
+            "deletes": {"enum": ["none", "soft_flag", "tombstone"], "default": "none"},
+            "flag_column": {
+              "description": "The soft-delete flag or tombstone marker column.",
+              "$ref": "#/definitions/column"
+            }
+          }
+        }
+      }
+    },
+    "bronze": {
+      "type": "object",
+      "required": ["table", "strategy"],
+      "additionalProperties": false,
+      "properties": {
+        "table": {"description": "schema.table in lh_bronze.", "$ref": "#/definitions/table"},
+        "strategy": {
+          "description": "A registered bronze strategy (workbench.strategies.STRATEGIES).",
+          "enum": ["append_batch"]
+        },
+        "key": {"description": "Business key, used for load evidence.", "$ref": "#/definitions/identifiers"}
+      }
+    },
+    "extract": {
+      "description": "What to retrieve: snapshot (default), watermark or range.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["snapshot", "watermark", "range"], "default": "snapshot"},
+        "column": {"description": "The one ordered source column to bound on.", "$ref": "#/definitions/column"},
+        "type": {"enum": ["timestamp", "integer"], "default": "timestamp"},
+        "overlap": {
+          "description": "Watermark: re-read this far behind the checkpoint (10m; or a count).",
+          "type": ["string", "integer"]
+        },
+        "start": {"description": "Watermark: lower bound of the first run.", "$ref": "#/definitions/bound"},
+        "from": {"description": "Range: lower bound (inclusive).", "$ref": "#/definitions/bound"},
+        "to": {"description": "Range: upper bound (exclusive).", "$ref": "#/definitions/bound"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"mode": {"const": "watermark"}}, "required": ["mode"]},
+          "then": {
+            "required": ["column"],
+            "propertyNames": {"enum": ["mode", "column", "type", "overlap", "start"]}
+          }
+        },
+        {
+          "if": {"properties": {"mode": {"const": "range"}}, "required": ["mode"]},
+          "then": {
+            "required": ["column", "from", "to"],
+            "propertyNames": {"enum": ["mode", "column", "type", "from", "to"]}
+          }
+        },
+        {
+          "if": {"not": {"properties": {"mode": {"enum": ["watermark", "range"]}}, "required": ["mode"]}},
+          "then": {"propertyNames": {"enum": ["mode"]}}
+        }
+      ]
+    },
+    "match": {
+      "description": "Which records are the same entity.",
+      "type": "object",
+      "required": ["keys"],
+      "additionalProperties": false,
+      "properties": {
+        "keys": {"description": "The business key.", "$ref": "#/definitions/columns"},
+        "qualify_with_system": {"type": "boolean", "default": false},
+        "duplicates": {"enum": ["reject", "latest"], "default": "reject"},
+        "on_reject": {"enum": ["fail", "quarantine"], "default": "fail"}
+      }
+    },
+    "compare": {
+      "description": "Which matched records have changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["row_hash", "columns", "always"], "default": "row_hash"},
+        "columns": {"$ref": "#/definitions/columns"},
+        "exclude": {"$ref": "#/definitions/columns"},
+        "reason": {"description": "Required for mode: always.", "type": "string"},
+        "on_spec_change": {"enum": ["fail", "update_all"], "default": "fail"}
+      }
+    },
+    "apply": {
+      "description": "How the current-state target reflects the records.",
+      "type": "object",
+      "required": ["mode", "table"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["upsert", "scd2", "range_replace"]},
+        "table": {"description": "schema.table of the current-state target.", "$ref": "#/definitions/table"},
+        "deletes": {"enum": ["none", "missing_keys", "tombstone"], "default": "none"},
+        "max_delete_fraction": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.2}
+      }
+    },
+    "reconcile": {
+      "description": "Compare the source with the target and record repair candidates. Never destructive.",
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["keys"], "properties": {"keys": {"const": true}}},
+        {"required": ["ranges"]}
+      ],
+      "properties": {
+        "keys": {"type": "boolean", "default": false},
+        "ranges": {
+          "type": "object",
+          "required": ["column", "every", "from", "to"],
+          "additionalProperties": false,
+          "properties": {
+            "column": {"$ref": "#/definitions/column"},
+            "type": {"enum": ["timestamp", "integer"], "default": "timestamp"},
+            "every": {
+              "description": "timestamp: day | month | year; integer: a positive step.",
+              "oneOf": [{"enum": ["day", "month", "year"]}, {"type": "integer", "minimum": 1}]
+            },
+            "from": {"$ref": "#/definitions/bound"},
+            "to": {"$ref": "#/definitions/bound"}
+          }
+        },
+        "fail_on_mismatch": {"type": "boolean", "default": false}
+      }
+    }
+  },
+  "definitions": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "identifiers": {
+      "oneOf": [
+        {"$ref": "#/definitions/identifier"},
+        {"type": "array", "items": {"$ref": "#/definitions/identifier"}}
+      ]
+    },
+    "column": {
+      "description": "A source column. Names starting with '_' are pipeline metadata.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "columns": {
+      "oneOf": [
+        {"$ref": "#/definitions/column"},
+        {"type": "array", "items": {"$ref": "#/definitions/column"}, "uniqueItems": true}
+      ]
+    },
+    "table": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$"},
+    "bound": {"description": "An ISO 8601 timestamp, or an integer.", "type": ["string", "integer"]}
+  }
+}
