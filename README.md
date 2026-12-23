@@ -112,6 +112,7 @@ flowchart LR
 | Monitor, rerun, diagnose, and see the failure drill | [Operations](docs/operations.md) |
 | Understand CI, branch rules and deployment | [CI/CD](docs/ci-cd.md) |
 | Check the conventions and the checks that enforce them | [Standards](docs/standards.md) |
+| Know why it's built this way | [Design decisions](docs/decisions.md) |
 
 ## Quick start
 
